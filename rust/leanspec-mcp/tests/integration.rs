@@ -537,3 +537,65 @@ impl Adapter for FakeRemoteAdapter {
 // paths.
 #[allow(dead_code)]
 fn _unused(_: PathBuf, _: ItemLink) {}
+
+fn write_raw_spec(tmp: &TempDir, id: &str, depends_on: &[&str]) {
+    let dir = tmp.path().join("specs").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    let deps = if depends_on.is_empty() {
+        String::new()
+    } else {
+        let items: String = depends_on.iter().map(|d| format!("  - '{d}'\n")).collect();
+        format!("depends_on:\n{items}")
+    };
+    std::fs::write(
+        dir.join("README.md"),
+        format!("---\nstatus: planned\ncreated: '2025-01-01'\n{deps}---\n\n# {id}\n\nBody.\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn get_dependencies_lists_dependents_by_number_or_full_id() {
+    let tmp = TempDir::new().unwrap();
+    write_raw_spec(&tmp, "006-base", &[]);
+    write_raw_spec(&tmp, "007-uses-full-id", &["006-base"]);
+    write_raw_spec(&tmp, "008-uses-bare-number", &["006"]);
+    write_raw_spec(&tmp, "0060-longer-number", &[]);
+    write_raw_spec(&tmp, "009-uses-other", &["0060-longer-number"]);
+    let state = markdown_state(&tmp);
+
+    for asked in ["006", "6", "006-base"] {
+        let resp = call_tool(state.clone(), "get_dependencies", json!({ "id": asked }));
+        let out = structured(&resp);
+        let mut dependents: Vec<&str> = out["dependents"]
+            .as_array()
+            .unwrap_or_else(|| panic!("no dependents for {asked}: {out}"))
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        dependents.sort_unstable();
+        assert_eq!(
+            dependents,
+            vec!["007-uses-full-id", "008-uses-bare-number"],
+            "asked for {asked}"
+        );
+        assert_eq!(out["id"], "006-base", "asked for {asked}");
+    }
+}
+
+#[test]
+fn get_dependencies_ignores_bare_number_shared_by_two_specs() {
+    let tmp = TempDir::new().unwrap();
+    write_raw_spec(&tmp, "006-a", &[]);
+    write_raw_spec(&tmp, "006-b", &[]);
+    write_raw_spec(&tmp, "007-uses-bare-number", &["006"]);
+    write_raw_spec(&tmp, "008-uses-full-id", &["006-a"]);
+    let state = markdown_state(&tmp);
+
+    let deps = |id: &str| {
+        let resp = call_tool(state.clone(), "get_dependencies", json!({ "id": id }));
+        structured(&resp)["dependents"].clone()
+    };
+    assert_eq!(deps("006-a"), json!(["008-uses-full-id"]));
+    assert_eq!(deps("006-b"), json!([]));
+}
