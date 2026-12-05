@@ -191,11 +191,15 @@ fn run_markdown(
     // A link to a spec that doesn't exist is kept as written (unlike
     // `rel`, which refuses it), but reported so a typo doesn't go unnoticed.
     // An ambiguous bare number is refused by the adapter itself.
-    let existing = adapter.list(&ListFilter {
-        include_archived: true,
-        ..Default::default()
-    })?;
-    let link_warnings = unresolved_link_warnings(&links, &existing);
+    let link_warnings = if links.is_empty() {
+        Vec::new()
+    } else {
+        let existing = adapter.list(&ListFilter {
+            include_archived: true,
+            ..Default::default()
+        })?;
+        unresolved_link_warnings(&links, &existing)
+    };
 
     let req = CreateRequest {
         slug: Some(slug),
@@ -604,29 +608,25 @@ fn yaml_mapping_to_fields_and_links(
         let Some(key) = k.as_str() else { continue };
         match key {
             "parent" => {
-                if let Some(s) = v.as_str() {
-                    if !s.is_empty() {
-                        links.push(ItemLink {
-                            link_type: MARKDOWN_PARENT_LINK.into(),
-                            target_id: s.to_string(),
-                            target_title: None,
-                        });
-                    }
+                if let Some(target) = yaml_link_target(v) {
+                    links.push(ItemLink {
+                        link_type: MARKDOWN_PARENT_LINK.into(),
+                        target_id: target,
+                        target_title: None,
+                    });
                 }
             }
             "depends_on" => {
-                if let Some(seq) = v.as_sequence() {
-                    for item in seq {
-                        if let Some(s) = item.as_str() {
-                            if !s.is_empty() {
-                                links.push(ItemLink {
-                                    link_type: MARKDOWN_DEPENDS_ON_LINK.into(),
-                                    target_id: s.to_string(),
-                                    target_title: None,
-                                });
-                            }
-                        }
-                    }
+                // A list, or a single target written without a list.
+                let items = v
+                    .as_sequence()
+                    .map_or_else(|| vec![v.clone()], |seq| seq.clone());
+                for target in items.iter().filter_map(yaml_link_target) {
+                    links.push(ItemLink {
+                        link_type: MARKDOWN_DEPENDS_ON_LINK.into(),
+                        target_id: target,
+                        target_title: None,
+                    });
                 }
             }
             _ => {
@@ -638,6 +638,16 @@ fn yaml_mapping_to_fields_and_links(
     }
 
     (fields, links)
+}
+
+/// A link target from frontmatter: a non-empty string, or a whole number
+/// written without quotes (`parent: 7`), which YAML reads as a number.
+fn yaml_link_target(v: &YamlValue) -> Option<String> {
+    match v {
+        YamlValue::String(s) if !s.is_empty() => Some(s.clone()),
+        YamlValue::Number(n) if n.is_u64() => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 fn yaml_to_field_value(v: &YamlValue) -> Option<FieldValue> {
@@ -821,6 +831,23 @@ mod tests {
             links.iter().filter(|l| l.link_type == "depends_on").count(),
             2
         );
+    }
+
+    #[test]
+    fn yaml_mapping_to_fields_and_links_reads_unquoted_numbers() {
+        let fm: serde_yaml::Mapping = serde_yaml::from_str("parent: 7\ndepends_on: 3\n").unwrap();
+        let (_, links) = yaml_mapping_to_fields_and_links(&fm);
+        let got: Vec<(&str, &str)> = links
+            .iter()
+            .map(|l| (l.link_type.as_str(), l.target_id.as_str()))
+            .collect();
+        assert_eq!(got, vec![("parent", "7"), ("depends_on", "3")]);
+
+        let fm: serde_yaml::Mapping =
+            serde_yaml::from_str("depends_on: [3, '004-x', '']\n").unwrap();
+        let (_, links) = yaml_mapping_to_fields_and_links(&fm);
+        let targets: Vec<&str> = links.iter().map(|l| l.target_id.as_str()).collect();
+        assert_eq!(targets, vec!["3", "004-x"]);
     }
 
     #[test]

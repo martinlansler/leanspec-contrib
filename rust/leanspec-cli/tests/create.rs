@@ -618,7 +618,15 @@ fn test_create_warns_about_links_to_missing_specs() {
     // The spec is still created, links as written.
     assert!(result.success, "{}", result.stderr);
     let readme = read_file(&cwd.join("specs").join("002-client").join("README.md"));
-    assert!(readme.contains("999"), "{readme}");
+    let fm = parse_frontmatter(&readme);
+    assert_eq!(fm["parent"].as_str(), Some("404"), "{readme}");
+    let deps: Vec<&str> = fm["depends_on"]
+        .as_sequence()
+        .expect("depends_on list")
+        .iter()
+        .filter_map(|v| v.as_str())
+        .collect();
+    assert_eq!(deps, vec!["001-base", "999"], "{readme}");
 
     assert!(
         result.stderr.contains("parent '404' matches no spec"),
@@ -658,5 +666,33 @@ fn test_create_with_resolvable_links_prints_no_warning() {
         cwd,
     );
     assert!(result.success, "{}", result.stderr);
-    assert!(!result.stderr.contains('⚠'), "{}", result.stderr);
+    assert!(
+        !result.stderr.contains("matches no spec"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[test]
+fn test_create_warns_about_frontmatter_links_written_as_numbers() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    create_spec(cwd, "base");
+
+    let content = "---\nstatus: planned\nparent: 1\ndepends_on: 77\n---\n\n# Client\n";
+    let result = exec_cli(&["create", "client", "--content", content], cwd);
+    assert!(result.success, "{}", result.stderr);
+
+    let readme = read_file(&cwd.join("specs").join("002-client").join("README.md"));
+    let fm = parse_frontmatter(&readme);
+    // Unquoted numbers are kept as links instead of being dropped.
+    assert_eq!(fm["parent"].as_str(), Some("001-base"), "{readme}");
+    assert!(
+        result.stderr.contains("depends_on '77' matches no spec"),
+        "{}",
+        result.stderr
+    );
+    assert!(!result.stderr.contains("parent '1'"), "{}", result.stderr);
 }
