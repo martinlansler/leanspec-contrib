@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use leanspec_core::adapters::markdown::link_target_matches;
+use leanspec_core::adapters::markdown::resolve_link_target;
 use leanspec_core::adapters::ListFilter;
 use leanspec_core::model::{semantic, FieldValue, SpecDoc};
 use serde_json::{json, Value};
@@ -42,7 +42,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ToolDefinition {
             name: "get_dependencies".into(),
             description: "Get the dependency graph for a spec — direct dependencies, dependents, \
-                          and parent. Markdown-only."
+                          and parent, as full spec ids (archived specs included). Markdown-only."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -201,32 +201,37 @@ pub fn get_dependencies(state: Arc<ServerState>, args: Value) -> Result<Value, M
     let adapter = state.adapter();
     let doc = adapter.get(id)?;
 
-    let mut direct_deps: Vec<&str> = Vec::new();
-    let mut parent: Option<&str> = None;
+    // Archived specs count too, as in `leanspec deps`: they still hold
+    // links, and a bare number they share with another spec makes that
+    // number ambiguous.
+    let all = adapter.list(&ListFilter {
+        include_archived: true,
+        ..Default::default()
+    })?;
+    // A link target as the full id of the spec it resolves to (by full id,
+    // or by a bare number only one spec carries). A target that resolves to
+    // nothing (missing or ambiguous) is returned as written.
+    let resolved = |target: &str| -> String {
+        resolve_link_target(target, &all).map_or_else(|| target.to_string(), |d| d.id.clone())
+    };
+
+    let mut direct_deps: Vec<String> = Vec::new();
+    let mut parent: Option<String> = None;
     for link in &doc.links {
         match link.link_type.as_str() {
-            DEPENDS_ON => direct_deps.push(&link.target_id),
-            PARENT => parent = Some(&link.target_id),
+            DEPENDS_ON => direct_deps.push(resolved(&link.target_id)),
+            PARENT => parent = Some(resolved(&link.target_id)),
             _ => {}
         }
     }
 
-    // Reverse-lookup: which other specs depend on this one? Compare against
-    // the resolved id (the caller may have passed just the number), and
-    // accept links stored as a bare number unless that number is shared by
-    // several specs (then the link resolves to none of them).
-    let all = adapter.list(&ListFilter::default())?;
-    let points_here = |target: &str| {
-        target == doc.id
-            || (link_target_matches(target, &doc.id)
-                && all
-                    .iter()
-                    .filter(|o| link_target_matches(target, &o.id))
-                    .count()
-                    == 1)
-    };
+    // Reverse lookup: which other specs depend on this one? A self-link is
+    // skipped, as in `leanspec deps`.
+    let points_here =
+        |target: &str| resolve_link_target(target, &all).is_some_and(|d| d.id == doc.id);
     let dependents: Vec<&str> = all
         .iter()
+        .filter(|d| d.id != doc.id)
         .filter(|d| {
             d.links
                 .iter()
