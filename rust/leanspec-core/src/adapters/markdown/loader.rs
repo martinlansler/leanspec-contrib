@@ -74,6 +74,11 @@ fn spec_cache() -> &'static RwLock<HashMap<PathBuf, CachedDirectory>> {
     SPEC_CACHE.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
+/// `true` for a bare spec number such as "18" or "018".
+fn is_spec_number(spec_path: &str) -> bool {
+    !spec_path.is_empty() && spec_path.chars().all(|c| c.is_ascii_digit())
+}
+
 /// Errors that can occur during spec loading
 #[derive(Debug, Error)]
 pub enum LoadError {
@@ -85,6 +90,10 @@ pub enum LoadError {
 
     #[error("Specs directory not found: {0}")]
     SpecsDirNotFound(PathBuf),
+
+    /// A bare spec number matched more than one spec directory.
+    #[error("Spec number {number} is ambiguous; it matches {}", matches.join(", "))]
+    AmbiguousNumber { number: u32, matches: Vec<String> },
 }
 
 /// Spec loader for reading specs from the file system
@@ -395,6 +404,53 @@ impl SpecLoader {
         Ok(specs)
     }
 
+    /// Find the README of the spec whose number prefix equals `spec_path`
+    /// ("18" and "018" both mean 18). Returns `None` when no spec has that
+    /// number and [`LoadError::AmbiguousNumber`] when several do.
+    fn find_by_number(&self, spec_path: &str) -> Result<Option<PathBuf>, LoadError> {
+        let Ok(target) = spec_path.parse::<u32>() else {
+            return Ok(None);
+        };
+        let mut matches: Vec<PathBuf> = WalkDir::new(&self.specs_dir)
+            .max_depth(2)
+            .into_iter()
+            .filter_entry(|e| !is_migrated_dir(e))
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_type().is_dir())
+            .filter(|e| {
+                e.file_name()
+                    .to_str()
+                    .and_then(|name| name.split('-').next())
+                    .and_then(|prefix| prefix.parse::<u32>().ok())
+                    == Some(target)
+            })
+            .map(|e| e.path().join("README.md"))
+            .filter(|readme| readme.exists())
+            .collect();
+
+        match matches.len() {
+            0 => Ok(None),
+            1 => Ok(matches.pop()),
+            _ => {
+                let mut names: Vec<String> = matches
+                    .iter()
+                    .filter_map(|readme| readme.parent())
+                    .map(|dir| {
+                        dir.strip_prefix(&self.specs_dir)
+                            .unwrap_or(dir)
+                            .display()
+                            .to_string()
+                    })
+                    .collect();
+                names.sort();
+                Err(LoadError::AmbiguousNumber {
+                    number: target,
+                    matches: names,
+                })
+            }
+        }
+    }
+
     /// Load a single spec by path/name
     pub fn load(&self, spec_path: &str) -> Result<Option<SpecInfo>, LoadError> {
         // Refuse explicit `_migrated/...` paths — those represent
@@ -407,6 +463,15 @@ impl SpecLoader {
         let readme_path = self.specs_dir.join(spec_path).join("README.md");
         if readme_path.exists() {
             return self.load_spec_from_path(&readme_path, true);
+        }
+
+        // A bare number names exactly the spec with that number. It must not
+        // fall through to substring matching, where "18" would match "188-bar".
+        if is_spec_number(spec_path) {
+            return match self.find_by_number(spec_path)? {
+                Some(readme) => self.load_spec_from_path(&readme, true),
+                None => Ok(None),
+            };
         }
 
         // Try fuzzy matching
@@ -443,38 +508,10 @@ impl SpecLoader {
             return self.load_spec_from_path(&readme_path, true);
         }
 
-        // Try with just the number prefix - but only if it's a number
-        // Support both "001" format and "1" format
-        if spec_path.chars().all(|c| c.is_ascii_digit()) {
-            let target_num = spec_path.parse::<u32>().ok();
-            for entry in WalkDir::new(&self.specs_dir)
-                .max_depth(2)
-                .into_iter()
-                .filter_entry(|e| !is_migrated_dir(e))
-                .filter_map(|e| e.ok())
-            {
-                if !entry.file_type().is_dir() {
-                    continue;
-                }
-
-                let Some(dir_name) = entry.path().file_name().and_then(|n| n.to_str()) else {
-                    continue;
-                };
-
-                let Some(prefix) = dir_name.split('-').next() else {
-                    continue;
-                };
-
-                let Ok(current_num) = prefix.parse::<u32>() else {
-                    continue;
-                };
-
-                if Some(current_num) == target_num {
-                    let readme = entry.path().join("README.md");
-                    if readme.exists() {
-                        return self.load_spec_from_path(&readme, true);
-                    }
-                }
+        // Try the number prefix, e.g. "1" or "001" for "001-example-feature".
+        if is_spec_number(spec_path) {
+            if let Some(readme) = self.find_by_number(spec_path)? {
+                return self.load_spec_from_path(&readme, true);
             }
         }
 
@@ -956,5 +993,76 @@ Content for {}.
         // Should find by number
         let spec = loader.load("001").unwrap();
         assert!(spec.is_some());
+    }
+
+    fn spec_name(spec: &SpecInfo) -> String {
+        spec.path.clone()
+    }
+
+    #[test]
+    fn number_resolves_to_exact_spec_when_prefixes_overlap() {
+        let temp_dir = TempDir::new().unwrap();
+        let specs_dir = temp_dir.path().join("specs");
+        std::fs::create_dir_all(&specs_dir).unwrap();
+        create_test_spec(&specs_dir, "001-example-feature", "planned");
+        create_test_spec(&specs_dir, "018-foo", "planned");
+        create_test_spec(&specs_dir, "188-bar", "planned");
+
+        let loader = SpecLoader::new(&specs_dir);
+        for (query, expected) in [
+            ("1", "001-example-feature"),
+            ("001", "001-example-feature"),
+            ("18", "018-foo"),
+            ("018", "018-foo"),
+            ("188", "188-bar"),
+        ] {
+            let spec = loader.load(query).unwrap().expect(query);
+            assert_eq!(spec_name(&spec), expected, "load({query})");
+            let spec = loader.load_exact(query).unwrap().expect(query);
+            assert_eq!(spec_name(&spec), expected, "load_exact({query})");
+        }
+    }
+
+    #[test]
+    fn number_never_matches_by_substring() {
+        let temp_dir = TempDir::new().unwrap();
+        let specs_dir = temp_dir.path().join("specs");
+        std::fs::create_dir_all(&specs_dir).unwrap();
+        create_test_spec(&specs_dir, "188-bar", "planned");
+
+        let loader = SpecLoader::new(&specs_dir);
+        for query in ["1", "18", "8", "88"] {
+            assert!(loader.load(query).unwrap().is_none(), "load({query})");
+            assert!(
+                loader.load_exact(query).unwrap().is_none(),
+                "load_exact({query})"
+            );
+        }
+        assert_eq!(spec_name(&loader.load("0188").unwrap().unwrap()), "188-bar");
+    }
+
+    #[test]
+    fn duplicate_numbers_are_reported_as_ambiguous() {
+        let temp_dir = TempDir::new().unwrap();
+        let specs_dir = temp_dir.path().join("specs");
+        std::fs::create_dir_all(&specs_dir).unwrap();
+        create_test_spec(&specs_dir, "018-foo", "planned");
+        create_test_spec(&specs_dir, "018-bar", "planned");
+
+        let loader = SpecLoader::new(&specs_dir);
+        for result in [loader.load("18"), loader.load_exact("018")] {
+            match result {
+                Err(LoadError::AmbiguousNumber { number, matches }) => {
+                    assert_eq!(number, 18);
+                    assert_eq!(matches, vec!["018-bar", "018-foo"]);
+                }
+                other => panic!("expected AmbiguousNumber, got {other:?}"),
+            }
+        }
+        // A full directory name is still unambiguous.
+        assert_eq!(
+            spec_name(&loader.load("018-foo").unwrap().unwrap()),
+            "018-foo"
+        );
     }
 }

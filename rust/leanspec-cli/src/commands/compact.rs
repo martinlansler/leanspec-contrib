@@ -5,6 +5,7 @@
 
 use crate::commands::shared::require_markdown_project;
 use colored::Colorize;
+use leanspec_core::adapters::markdown::MarkdownAdapter;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -253,26 +254,7 @@ fn execute_compact(
 }
 
 fn resolve_spec_path(specs_dir: &str, spec: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
-    let specs_path = Path::new(specs_dir);
-
-    // First try direct path
-    let direct = specs_path.join(spec);
-    if direct.exists() && direct.is_dir() {
-        return Ok(direct);
-    }
-
-    // Try to find by number prefix
-    if let Ok(entries) = fs::read_dir(specs_path) {
-        for entry in entries.filter_map(|e| e.ok()) {
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-
-            // Match by number prefix (e.g., "045" matches "045-feature")
-            if (name_str.starts_with(spec) || name_str.contains(spec)) && entry.path().is_dir() {
-                return Ok(entry.path());
-            }
-        }
-    }
-
-    Err(format!("Spec not found: {}", spec).into())
+    // Same resolution as every other command: a bare number such as "18"
+    // names exactly spec 18, never "188-bar".
+    Ok(MarkdownAdapter::new(specs_dir).spec_dir(spec)?)
 }

@@ -29,7 +29,7 @@ use crate::model::{
 };
 use crate::search::{search_specs_with_options, SearchOptions as LegacySearchOptions};
 use archiver::SpecArchiver;
-use loader::SpecLoader;
+use loader::{LoadError, SpecLoader};
 use writer::{MetadataUpdate, SpecWriter};
 
 /// Metadata field keys declared by the markdown adapter schema.
@@ -336,6 +336,20 @@ impl MarkdownAdapter {
 
     pub fn specs_dir(&self) -> &Path {
         &self.specs_dir
+    }
+
+    /// Directory of the spec `id` resolves to, using the same lookup as
+    /// [`Adapter::get`]: a directory name, a bare number (exact match only),
+    /// or a partial name.
+    pub fn spec_dir(&self, id: &str) -> Result<PathBuf, AdapterError> {
+        let info = SpecLoader::new(&self.specs_dir)
+            .load(id)
+            .map_err(|e| load_error(id, e))?
+            .ok_or_else(|| AdapterError::NotFound(id.to_string()))?;
+        info.file_path
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| AdapterError::NotFound(id.to_string()))
     }
 
     /// Invalidate cached spec entries for a changed path on disk.
@@ -904,10 +918,7 @@ impl Adapter for MarkdownAdapter {
         let loader = SpecLoader::new(&self.specs_dir);
         let info = loader
             .load(id)
-            .map_err(|e| AdapterError::ParseError {
-                path: id.to_string(),
-                reason: e.to_string(),
-            })?
+            .map_err(|e| load_error(id, e))?
             .ok_or_else(|| AdapterError::NotFound(id.to_string()))?;
         Ok(spec_info_to_doc(&info))
     }
@@ -990,6 +1001,9 @@ impl Adapter for MarkdownAdapter {
             .update_metadata(id, meta_update)
             .map_err(|e| match e {
                 writer::WriteError::NotFound(p) => AdapterError::NotFound(p),
+                writer::WriteError::LoadError(e @ LoadError::AmbiguousNumber { .. }) => {
+                    load_error(id, e)
+                }
                 other => AdapterError::IoError(std::io::Error::other(other.to_string())),
             })?;
 
@@ -998,10 +1012,7 @@ impl Adapter for MarkdownAdapter {
         let loader = SpecLoader::new(&self.specs_dir);
         let spec = loader
             .load(id)
-            .map_err(|e| AdapterError::ParseError {
-                path: id.to_string(),
-                reason: e.to_string(),
-            })?
+            .map_err(|e| load_error(id, e))?
             .ok_or_else(|| AdapterError::NotFound(id.to_string()))?;
 
         let mut frontmatter = spec.frontmatter.clone();
@@ -1092,6 +1103,9 @@ impl Adapter for MarkdownAdapter {
             .archive(id)
             .map_err(|e| match e {
                 archiver::ArchiveError::NotFound(p) => AdapterError::NotFound(p),
+                archiver::ArchiveError::LoadError(e @ LoadError::AmbiguousNumber { .. }) => {
+                    load_error(id, e)
+                }
                 other => AdapterError::IoError(std::io::Error::other(other.to_string())),
             })
     }
@@ -1192,6 +1206,21 @@ fn slug_sanitize(s: &str) -> String {
         .to_string()
 }
 
+/// Map a loader error for `id` to an [`AdapterError`]. An ambiguous spec
+/// number is a problem with the caller's id, not a parse failure.
+fn load_error(id: &str, e: LoadError) -> AdapterError {
+    match e {
+        LoadError::AmbiguousNumber { .. } => AdapterError::InvalidField {
+            adapter: "markdown".into(),
+            reason: e.to_string(),
+        },
+        other => AdapterError::ParseError {
+            path: id.to_string(),
+            reason: other.to_string(),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1207,6 +1236,38 @@ mod tests {
             "---\nstatus: {status}\ncreated: '2025-01-01'\n{priority_line}---\n\n# Test {name}\n\nBody.\n"
         );
         std::fs::write(spec_dir.join("README.md"), content).unwrap();
+    }
+
+    #[test]
+    fn get_by_number_returns_exact_spec_and_rejects_ambiguous() {
+        let tmp = TempDir::new().unwrap();
+        write_spec(tmp.path(), "018-foo", "planned", None);
+        write_spec(tmp.path(), "188-bar", "planned", None);
+        let adapter = MarkdownAdapter::new(tmp.path());
+
+        assert_eq!(adapter.get("18").unwrap().id, "018-foo");
+        assert_eq!(adapter.get("188").unwrap().id, "188-bar");
+        assert!(matches!(
+            adapter.get("8"),
+            Err(AdapterError::NotFound(id)) if id == "8"
+        ));
+        assert_eq!(adapter.spec_dir("18").unwrap(), tmp.path().join("018-foo"));
+        assert!(matches!(
+            adapter.spec_dir("8"),
+            Err(AdapterError::NotFound(_))
+        ));
+
+        write_spec(tmp.path(), "018-baz", "planned", None);
+        match adapter.get("18") {
+            Err(AdapterError::InvalidField { reason, .. }) => {
+                assert!(reason.contains("018-baz, 018-foo"), "{reason}");
+            }
+            other => panic!("expected InvalidField, got {other:?}"),
+        }
+        assert!(matches!(
+            adapter.spec_dir("18"),
+            Err(AdapterError::InvalidField { .. })
+        ));
     }
 
     #[test]
