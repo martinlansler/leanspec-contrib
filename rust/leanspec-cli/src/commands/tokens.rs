@@ -8,7 +8,7 @@ use crate::commands::shared::{require_markdown_project, resolve_adapter};
 use colored::Colorize;
 use leanspec_core::adapters::{Adapter, AdapterError, ListFilter};
 use leanspec_core::model::SpecDoc;
-use leanspec_core::TokenCounter;
+use leanspec_core::{TokenCounter, TokenStatus};
 use std::error::Error;
 use std::path::{Path, PathBuf};
 
@@ -83,7 +83,7 @@ fn count_all_specs(
 
     if specs.is_empty() {
         if output_format == "json" {
-            println!("{{\"total\": 0, \"specs\": []}}");
+            println!("{{\"total\": 0, \"count\": 0, \"specs\": []}}");
         } else {
             println!("No specs found");
         }
@@ -92,11 +92,17 @@ fn count_all_specs(
 
     let mut total = 0;
     let mut spec_counts = Vec::new();
+    // Specs over the recommended size. The thresholds are per spec, so they
+    // are checked for each spec, never for the project total.
+    let mut to_split = Vec::new();
 
     for spec in &specs {
         let content = std::fs::read_to_string(spec_file(spec)?)?;
         let result = counter.count_spec(&content);
         total += result.total;
+        if matches!(result.status, TokenStatus::Warning | TokenStatus::Excessive) {
+            to_split.push((spec.id.clone(), result.total, result.status));
+        }
         spec_counts.push((spec.id.clone(), result.total));
     }
 
@@ -131,15 +137,24 @@ fn count_all_specs(
     println!("{} {}", "📊".bold(), "All Specs Token Count".cyan().bold());
     println!();
     println!(
-        "  {}: {} tokens across {} specs",
+        "  {}: {} tokens across {} {}",
         "Total".bold(),
         total,
-        specs.len()
+        specs.len(),
+        if specs.len() == 1 { "spec" } else { "specs" }
     );
 
-    if let Some(rec) = counter.recommendation(total) {
+    if !to_split.is_empty() {
+        let noun = if to_split.len() == 1 { "spec" } else { "specs" };
         println!();
-        println!("  {} {}", "💡".yellow(), rec.yellow());
+        println!(
+            "  {} {}",
+            "💡".yellow(),
+            format!("{} {noun} over the recommended size:", to_split.len()).yellow()
+        );
+        for (id, tokens, status) in &to_split {
+            println!("     {id}: {tokens} tokens {status}");
+        }
     }
 
     println!();

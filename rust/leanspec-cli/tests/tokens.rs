@@ -221,3 +221,95 @@ fn test_tokens_ambiguous_number_is_reported() {
         result.stderr
     );
 }
+
+/// Append `words` words of body text to a spec's README.
+fn grow_spec(cwd: &std::path::Path, id: &str, words: usize) {
+    let path = cwd.join("specs").join(id).join("README.md");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(&"lorem ipsum dolor sit amet ".repeat(words / 5));
+    std::fs::write(&path, text).unwrap();
+}
+
+#[test]
+fn test_tokens_all_specs_names_the_specs_to_split() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    create_spec(cwd, "small");
+    create_spec(cwd, "big");
+    grow_spec(cwd, "002-big", 6000);
+
+    let result = exec_cli(&["tokens"], cwd);
+    assert!(result.success, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("1 spec over the recommended size"),
+        "{}",
+        result.stdout
+    );
+    assert!(result.stdout.contains("002-big: "), "{}", result.stdout);
+    assert!(!result.stdout.contains("001-small: "), "{}", result.stdout);
+    assert!(
+        result.stdout.contains("tokens across 2 specs"),
+        "{}",
+        result.stdout
+    );
+    // The per-spec advice is not applied to the project total.
+    assert!(
+        !result.stdout.contains("This spec is too large"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[test]
+fn test_tokens_all_specs_large_total_of_small_specs_gives_no_advice() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    // Each spec is well under the limit, but together they pass it.
+    for name in ["a", "b", "c", "d"] {
+        create_spec(cwd, name);
+    }
+    for id in ["001-a", "002-b", "003-c", "004-d"] {
+        grow_spec(cwd, id, 1500);
+    }
+
+    let result = exec_cli(&["tokens"], cwd);
+    assert!(result.success, "{}", result.stderr);
+    assert!(!result.stdout.contains("💡"), "{}", result.stdout);
+}
+
+#[test]
+fn test_tokens_empty_project_json_has_count() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+
+    let result = exec_cli(&["-o", "json", "tokens"], cwd);
+    assert!(result.success, "{}", result.stderr);
+    let json: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({ "total": 0, "count": 0, "specs": [] })
+    );
+}
+
+#[test]
+fn test_tokens_all_specs_single_spec_is_singular() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    create_spec(cwd, "only");
+
+    let result = exec_cli(&["tokens"], cwd);
+    assert!(result.success, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("tokens across 1 spec\n"),
+        "{}",
+        result.stdout
+    );
+}
