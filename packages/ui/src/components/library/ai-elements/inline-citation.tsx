@@ -168,11 +168,15 @@ export const InlineCitationCarouselIndex = ({
     },
     [api]
   );
-  const current = useSyncExternalStore(subscribe, () =>
-    api ? api.selectedScrollSnap() + 1 : 0
+  const current = useSyncExternalStore(
+    subscribe,
+    () => (api ? api.selectedScrollSnap() + 1 : 0),
+    () => 0
   );
-  const count = useSyncExternalStore(subscribe, () =>
-    api ? api.scrollSnapList().length : 0
+  const count = useSyncExternalStore(
+    subscribe,
+    () => (api ? api.scrollSnapList().length : 0),
+    () => 0
   );
 
   return (
