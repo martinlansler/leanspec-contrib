@@ -55,7 +55,7 @@ leanspec create error-messages --title "Better Error Messages"  # 252
 
 leanspec rel add 251 --parent 250
 leanspec rel add 252 --parent 250
-leanspec children 250
+leanspec rel 250        # shows 251 and 252 as children
 ```
 
 ---

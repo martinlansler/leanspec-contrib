@@ -115,6 +115,6 @@ adapter mechanics show through:
 - **Initial discovery** — run `capabilities` once per session.
 - **Status transitions** — use the adapter's declared enum values.
 - **Linking** — use only the link types the adapter advertises.
-- **Adapter-only commands** — `backfill`, `compact`, `analyze`, `split`,
-  `migrate`, `tokens` operate on local markdown files and error cleanly on
-  other adapters.
+- **Markdown-only commands** — `rel`, `deps`, `validate`, `check`,
+  `tokens`, `split`, `compact` and `migrate` operate on local markdown files
+  and error cleanly on other adapters.
