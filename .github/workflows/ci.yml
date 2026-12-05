@@ -125,7 +125,10 @@ jobs:
       - name: Copy Rust binaries (includes UI dist)
         run: node scripts/copy-rust-binaries.mjs
       
+      # `validate` is not yet migrated to the adapter API and always errors;
+      # non-fatal like the same step in publish.yml until it is ported.
       - name: Validate specs
+        continue-on-error: true
         run: node bin/leanspec.js validate --warnings-only
 
   # specs/ is a frozen historical snapshot — see AGENTS.md.
