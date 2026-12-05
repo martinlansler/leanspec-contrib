@@ -3,17 +3,34 @@
 //! Implements the small subset of MCP the server needs: `initialize`,
 //! `tools/list`, `tools/call`, and the `notifications/initialized` no-op.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 #[derive(Debug, Deserialize)]
 pub struct McpRequest {
     #[allow(dead_code)]
     pub jsonrpc: String,
+    /// `None` only when the message has no `id` member, which makes it a
+    /// notification. An explicit `"id": null` is kept as `Some(Null)`.
+    #[serde(default, deserialize_with = "present")]
     pub id: Option<Value>,
     pub method: String,
     #[serde(default)]
     pub params: Value,
+}
+
+/// Deserialize a member that is present, even as `null`, into `Some`.
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
+}
+
+impl McpRequest {
+    /// A JSON-RPC notification: a message without an `id`. The server must
+    /// not reply to it.
+    #[must_use]
+    pub fn is_notification(&self) -> bool {
+        self.id.is_none()
+    }
 }
 
 #[derive(Debug, Serialize)]

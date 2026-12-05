@@ -43,6 +43,16 @@ use crate::error::McpToolError;
 use crate::protocol::{McpRequest, McpResponse};
 use crate::state::ServerState;
 
+/// Handle one incoming message. Returns `None` for a notification: JSON-RPC
+/// 2.0 forbids a reply to a message without an `id`, even an error.
+pub async fn handle_message(state: Arc<ServerState>, request: McpRequest) -> Option<McpResponse> {
+    if request.is_notification() {
+        // `notifications/initialized` and any other notification need no work.
+        return None;
+    }
+    Some(handle_request(state, request).await)
+}
+
 /// Dispatch one MCP request against the shared server state.
 pub async fn handle_request(state: Arc<ServerState>, request: McpRequest) -> McpResponse {
     match request.method.as_str() {

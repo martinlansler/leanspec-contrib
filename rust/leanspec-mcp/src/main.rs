@@ -10,8 +10,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use leanspec_mcp::{
-    handle_request, protocol::McpRequest, protocol::McpResponse, state::ServerState,
+    handle_message, protocol::McpRequest, protocol::McpResponse, state::ServerState,
 };
+use serde_json::Value;
 use tokio::runtime::Runtime;
 
 fn main() -> ExitCode {
@@ -52,12 +53,17 @@ async fn run_loop(state: Arc<ServerState>) {
         }
 
         let response = match serde_json::from_str::<McpRequest>(&input) {
-            Ok(request) => handle_request(Arc::clone(&state), request).await,
-            Err(e) => McpResponse::error(None, -32700, format!("parse error: {e}")),
+            Ok(request) => match handle_message(Arc::clone(&state), request).await {
+                Some(response) => response,
+                None => continue,
+            },
+            // JSON-RPC 2.0: a parse error is answered with `"id": null`.
+            Err(e) => McpResponse::error(Some(Value::Null), -32700, format!("parse error: {e}")),
         };
 
         let json = serde_json::to_string(&response).unwrap_or_else(|_| {
-            r#"{"jsonrpc":"2.0","error":{"code":-32603,"message":"internal error"}}"#.into()
+            r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32603,"message":"internal error"}}"#
+                .into()
         });
 
         if writeln!(stdout, "{json}").is_err() {
