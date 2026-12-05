@@ -79,3 +79,51 @@ fn test_view_shows_frontmatter_fields() {
     let stdout_lower = result.stdout.to_lowercase();
     assert!(stdout_lower.contains("high") || stdout_lower.contains("priority"));
 }
+
+/// Write a minimal markdown spec straight to disk.
+fn write_spec(cwd: &std::path::Path, dir: &str, title: &str) {
+    let spec_dir = cwd.join("specs").join(dir);
+    std::fs::create_dir_all(&spec_dir).unwrap();
+    std::fs::write(
+        spec_dir.join("README.md"),
+        format!("---\nstatus: planned\ncreated: '2026-01-01'\n---\n\n# {title}\n\nLine one.\nLine two.\n"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn test_view_by_number_does_not_match_longer_numbers() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    write_spec(cwd, "018-foo", "Foo Spec");
+    write_spec(cwd, "188-bar", "Bar Spec");
+
+    let result = view_spec(cwd, "18");
+    assert!(result.success, "{}", result.stderr);
+    assert!(result.stdout.contains("Foo Spec"), "{}", result.stdout);
+    assert!(!result.stdout.contains("Bar Spec"), "{}", result.stdout);
+
+    // "8" is a substring of both numbers but is neither spec.
+    assert!(!view_spec(cwd, "8").success);
+}
+
+#[test]
+fn test_compact_by_number_edits_only_the_exact_spec() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    write_spec(cwd, "018-foo", "Foo Spec");
+    write_spec(cwd, "188-bar", "Bar Spec");
+    let bar = cwd.join("specs/188-bar/README.md");
+    let bar_before = std::fs::read_to_string(&bar).unwrap();
+
+    let result = exec_cli(&["compact", "18", "--remove", "8-8"], cwd);
+    assert!(result.success, "{}", result.stderr);
+
+    assert_eq!(std::fs::read_to_string(&bar).unwrap(), bar_before);
+    let foo = std::fs::read_to_string(cwd.join("specs/018-foo/README.md")).unwrap();
+    assert!(!foo.contains("Line one."), "{foo}");
+}
