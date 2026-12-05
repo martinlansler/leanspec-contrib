@@ -582,3 +582,20 @@ fn get_dependencies_lists_dependents_by_number_or_full_id() {
         assert_eq!(out["id"], "006-base", "asked for {asked}");
     }
 }
+
+#[test]
+fn get_dependencies_ignores_bare_number_shared_by_two_specs() {
+    let tmp = TempDir::new().unwrap();
+    write_raw_spec(&tmp, "006-a", &[]);
+    write_raw_spec(&tmp, "006-b", &[]);
+    write_raw_spec(&tmp, "007-uses-bare-number", &["006"]);
+    write_raw_spec(&tmp, "008-uses-full-id", &["006-a"]);
+    let state = markdown_state(&tmp);
+
+    let deps = |id: &str| {
+        let resp = call_tool(state.clone(), "get_dependencies", json!({ "id": id }));
+        structured(&resp)["dependents"].clone()
+    };
+    assert_eq!(deps("006-a"), json!(["008-uses-full-id"]));
+    assert_eq!(deps("006-b"), json!([]));
+}

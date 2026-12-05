@@ -1279,6 +1279,9 @@ mod tests {
         assert!(!link_target_matches("06-base", "006-base"));
         assert!(!link_target_matches("006-other", "006-base"));
         assert!(!link_target_matches("", "006-base"));
+        // A spec id without a number only matches by full id.
+        assert!(!link_target_matches("6", "base"));
+        assert!(link_target_matches("base", "base"));
     }
 
     #[test]

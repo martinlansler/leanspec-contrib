@@ -213,14 +213,24 @@ pub fn get_dependencies(state: Arc<ServerState>, args: Value) -> Result<Value, M
 
     // Reverse-lookup: which other specs depend on this one? Compare against
     // the resolved id (the caller may have passed just the number), and
-    // accept links stored as a bare number.
+    // accept links stored as a bare number unless that number is shared by
+    // several specs (then the link resolves to none of them).
     let all = adapter.list(&ListFilter::default())?;
+    let points_here = |target: &str| {
+        target == doc.id
+            || (link_target_matches(target, &doc.id)
+                && all
+                    .iter()
+                    .filter(|o| link_target_matches(target, &o.id))
+                    .count()
+                    == 1)
+    };
     let dependents: Vec<&str> = all
         .iter()
         .filter(|d| {
             d.links
                 .iter()
-                .any(|l| l.link_type == DEPENDS_ON && link_target_matches(&l.target_id, &doc.id))
+                .any(|l| l.link_type == DEPENDS_ON && points_here(&l.target_id))
         })
         .map(|d| d.id.as_str())
         .collect();
