@@ -392,19 +392,23 @@ impl SpecLoader {
             .collect();
         for i in needs_resolve {
             let partial = specs[i].frontmatter.parent.clone().unwrap();
+            let child = specs[i].path.as_str();
             // A number means exactly that spec number; anything else may be a
-            // partial name. Resolve only when exactly one spec matches, so
-            // the result never depends on iteration order.
+            // partial name. A spec is never its own parent. Resolve only when
+            // exactly one spec matches, so the result never depends on
+            // iteration order.
             let candidates: Vec<&String> = if is_spec_number(&partial) {
                 let wanted = partial.parse::<u32>().ok();
                 specs
                     .iter()
                     .filter(|s| s.number().is_some() && s.number() == wanted)
                     .map(|s| &s.path)
+                    .filter(|p| p.as_str() != child)
                     .collect()
             } else {
                 full_paths
                     .iter()
+                    .filter(|p| p.as_str() != child)
                     .filter(|p| p.contains(partial.as_str()) || partial.contains(p.as_str()))
                     .collect()
             };
@@ -1095,6 +1099,21 @@ Content for {}.
             Some("020-foo")
         );
         assert_eq!(parent_of(&specs, "003-by-name").as_deref(), Some("020-foo"));
+    }
+
+    #[test]
+    fn partial_parent_never_resolves_to_the_child_itself() {
+        let temp_dir = TempDir::new().unwrap();
+        let specs_dir = temp_dir.path().join("specs");
+        std::fs::create_dir_all(&specs_dir).unwrap();
+        create_test_spec(&specs_dir, "010-auth-api", "planned");
+        create_child(&specs_dir, "012-auth-login", "auth");
+
+        let specs = SpecLoader::new(&specs_dir).load_all().unwrap();
+        assert_eq!(
+            parent_of(&specs, "012-auth-login").as_deref(),
+            Some("010-auth-api")
+        );
     }
 
     #[test]
