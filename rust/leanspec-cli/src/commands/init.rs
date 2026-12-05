@@ -426,20 +426,12 @@ fn scaffold_config(config_dir: &Path, draft_status_enabled: bool) -> Result<(), 
     let config_file = config_dir.join("config.json");
     if !config_file.exists() {
         let default_config = format!(
+            // Only keys something reads. Spec size limits are fixed in code
+            // (see `leanspec validate`), so no `validation` block is written.
             r#"{{
   "specsDir": "specs",
-    "draftStatus": {{
-        "enabled": {}
-    }},
-  "validation": {{
-    "maxLines": 400,
-    "warnLines": 200,
-    "maxTokens": 5000,
-    "warnTokens": 3500
-  }},
-  "features": {{
-    "tokenCounting": true,
-    "dependencyGraph": true
+  "draftStatus": {{
+    "enabled": {}
   }}
 }}
 "#,

@@ -81,6 +81,33 @@ fn test_init_creates_config_with_defaults() {
 }
 
 #[test]
+fn test_init_config_has_only_keys_that_are_read() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+
+    let config_content = read_file(&cwd.join(".lean-spec").join("config.json"));
+    let config: serde_json::Value = serde_json::from_str(&config_content).expect("valid JSON");
+    let mut keys: Vec<&str> = config
+        .as_object()
+        .expect("config is an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    // `validation` (maxLines, warnLines, maxTokens, warnTokens) and
+    // `features` (tokenCounting, dependencyGraph) were written but never
+    // read, so editing them changed nothing.
+    assert_eq!(
+        keys,
+        vec!["draftStatus", "specsDir"],
+        "config: {config_content}"
+    );
+    assert_eq!(config["draftStatus"]["enabled"], serde_json::json!(false));
+}
+
+#[test]
 fn test_init_creates_templates_directory() {
     let ctx = TestContext::new();
     let cwd = ctx.path();
