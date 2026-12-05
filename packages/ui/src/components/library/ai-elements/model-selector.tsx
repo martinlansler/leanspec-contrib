@@ -16,7 +16,7 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { cn } from "@/lib/utils";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, HTMLAttributes, ReactNode } from "react";
 
 export type ModelSelectorProps = ComponentProps<typeof Dialog>;
 
@@ -202,7 +202,7 @@ export const ModelSelectorLogo = ({
           WebkitMaskPosition: "center",
           WebkitMaskRepeat: "no-repeat",
         }}
-        {...(props as any)}
+        {...(props as HTMLAttributes<HTMLDivElement>)}
       />
     );
   }
