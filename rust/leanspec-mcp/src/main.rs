@@ -9,10 +9,7 @@ use std::io::{self, BufRead, Write};
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use leanspec_mcp::{
-    handle_message, protocol::McpRequest, protocol::McpResponse, state::ServerState,
-};
-use serde_json::Value;
+use leanspec_mcp::{handle_line, state::ServerState};
 use tokio::runtime::Runtime;
 
 fn main() -> ExitCode {
@@ -52,13 +49,8 @@ async fn run_loop(state: Arc<ServerState>) {
             continue;
         }
 
-        let response = match serde_json::from_str::<McpRequest>(&input) {
-            Ok(request) => match handle_message(Arc::clone(&state), request).await {
-                Some(response) => response,
-                None => continue,
-            },
-            // JSON-RPC 2.0: a parse error is answered with `"id": null`.
-            Err(e) => McpResponse::error(Some(Value::Null), -32700, format!("parse error: {e}")),
+        let Some(response) = handle_line(Arc::clone(&state), &input).await else {
+            continue;
         };
 
         let json = serde_json::to_string(&response).unwrap_or_else(|_| {

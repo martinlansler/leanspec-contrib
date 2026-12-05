@@ -1,7 +1,8 @@
 //! JSON-RPC 2.0 wire types for the Model Context Protocol.
 //!
 //! Implements the small subset of MCP the server needs: `initialize`,
-//! `tools/list`, `tools/call`, and the `notifications/initialized` no-op.
+//! `tools/list` and `tools/call`. Notifications (messages without an `id`)
+//! are accepted and never answered.
 
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -19,9 +20,15 @@ pub struct McpRequest {
     pub params: Value,
 }
 
-/// Deserialize a member that is present, even as `null`, into `Some`.
+/// Deserialize a present `id` member, even `null`, into `Some`. JSON-RPC 2.0
+/// allows only a string, a number or `null` as an id.
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Value>, D::Error> {
-    Value::deserialize(deserializer).map(Some)
+    match Value::deserialize(deserializer)? {
+        id @ (Value::String(_) | Value::Number(_) | Value::Null) => Ok(Some(id)),
+        _ => Err(serde::de::Error::custom(
+            "id must be a string, a number or null",
+        )),
+    }
 }
 
 impl McpRequest {
