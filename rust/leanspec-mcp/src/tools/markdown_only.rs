@@ -42,7 +42,7 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ToolDefinition {
             name: "get_dependencies".into(),
             description: "Get the dependency graph for a spec — direct dependencies, dependents, \
-                          and parent. Markdown-only."
+                          and parent, as full spec ids (archived specs included). Markdown-only."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -201,29 +201,37 @@ pub fn get_dependencies(state: Arc<ServerState>, args: Value) -> Result<Value, M
     let adapter = state.adapter();
     let doc = adapter.get(id)?;
 
-    let mut direct_deps: Vec<&str> = Vec::new();
-    let mut parent: Option<&str> = None;
-    for link in &doc.links {
-        match link.link_type.as_str() {
-            DEPENDS_ON => direct_deps.push(&link.target_id),
-            PARENT => parent = Some(&link.target_id),
-            _ => {}
-        }
-    }
-
-    // Reverse-lookup: which other specs depend on this one? Archived specs
-    // count too, as in `leanspec deps`: they still hold links, and a bare
-    // number they share with this spec makes that number ambiguous. A link
-    // points here when it resolves to this spec: by full id, or by a bare
-    // number only this spec carries.
+    // Archived specs count too, as in `leanspec deps`: they still hold
+    // links, and a bare number they share with another spec makes that
+    // number ambiguous.
     let all = adapter.list(&ListFilter {
         include_archived: true,
         ..Default::default()
     })?;
+    // A link target as the full id of the spec it resolves to (by full id,
+    // or by a bare number only one spec carries). A target that resolves to
+    // nothing (missing or ambiguous) is returned as written.
+    let resolved = |target: &str| -> String {
+        resolve_link_target(target, &all).map_or_else(|| target.to_string(), |d| d.id.clone())
+    };
+
+    let mut direct_deps: Vec<String> = Vec::new();
+    let mut parent: Option<String> = None;
+    for link in &doc.links {
+        match link.link_type.as_str() {
+            DEPENDS_ON => direct_deps.push(resolved(&link.target_id)),
+            PARENT => parent = Some(resolved(&link.target_id)),
+            _ => {}
+        }
+    }
+
+    // Reverse lookup: which other specs depend on this one? A self-link is
+    // skipped, as in `leanspec deps`.
     let points_here =
         |target: &str| resolve_link_target(target, &all).is_some_and(|d| d.id == doc.id);
     let dependents: Vec<&str> = all
         .iter()
+        .filter(|d| d.id != doc.id)
         .filter(|d| {
             d.links
                 .iter()

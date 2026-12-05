@@ -603,7 +603,9 @@ fn get_dependencies_ignores_bare_number_shared_by_two_specs() {
 fn archive_raw_spec(tmp: &TempDir, id: &str) {
     let path = tmp.path().join("specs").join(id).join("README.md");
     let text = std::fs::read_to_string(&path).unwrap();
-    std::fs::write(&path, text.replace("status: planned", "status: archived")).unwrap();
+    let archived = text.replace("status: planned", "status: archived");
+    assert_ne!(archived, text, "{id} has no `status: planned` to archive");
+    std::fs::write(&path, archived).unwrap();
 }
 
 #[test]
@@ -627,4 +629,26 @@ fn get_dependencies_counts_archived_specs() {
     // 009 is shared with an archived spec, so the bare number is ambiguous
     // and points at neither, as in `leanspec deps`.
     assert_eq!(deps("009-target"), json!([]));
+}
+
+#[test]
+fn get_dependencies_resolves_links_and_skips_self() {
+    let tmp = TempDir::new().unwrap();
+    write_raw_spec(&tmp, "006-base", &[]);
+    write_raw_spec(&tmp, "009-target", &[]);
+    write_raw_spec(&tmp, "009-old", &[]);
+    archive_raw_spec(&tmp, "009-old");
+    write_raw_spec(&tmp, "011-self", &["011", "6", "009", "404"]);
+    let state = markdown_state(&tmp);
+
+    let resp = call_tool(state, "get_dependencies", json!({ "id": "011" }));
+    let out = structured(&resp);
+    // Bare numbers become full ids; an ambiguous (009) or missing (404)
+    // target is returned as written.
+    assert_eq!(
+        out["depends_on"],
+        json!(["011-self", "006-base", "009", "404"])
+    );
+    // The self-link does not make the spec its own dependent.
+    assert_eq!(out["dependents"], json!([]));
 }
