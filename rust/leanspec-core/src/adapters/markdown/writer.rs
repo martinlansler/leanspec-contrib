@@ -179,9 +179,12 @@ impl SpecWriter {
         let yaml_str = serde_yaml::to_string(frontmatter)
             .map_err(|e| WriteError::SerializationError(e.to_string()))?;
 
-        // Rebuild: frontmatter, one blank line, body (the layout `create`
-        // writes), whatever blank lines the parsed body kept or dropped.
-        let body = sync_status_line(original_content.trim_start_matches('\n'), frontmatter);
+        // Rebuild with exactly one blank line between frontmatter and body,
+        // the layout `create` writes (CRLF files included).
+        let body = sync_status_line(
+            original_content.trim_start_matches(['\r', '\n']),
+            frontmatter,
+        );
         Ok(format!("---\n{}---\n\n{}", yaml_str, body))
     }
 
@@ -510,6 +513,30 @@ Test content here.
             ),
             "{text}"
         );
+    }
+
+    #[test]
+    fn update_of_crlf_spec_keeps_a_single_blank_line() {
+        let temp_dir = TempDir::new().unwrap();
+        let spec_dir = temp_dir.path().join("001-example-feature");
+        fs::create_dir_all(&spec_dir).unwrap();
+        let readme = spec_dir.join("README.md");
+        fs::write(
+            &readme,
+            "---\r\nstatus: planned\r\ncreated: 2025-01-01\r\n---\r\n\r\n# Example\r\n\r\nBody.\r\n",
+        )
+        .unwrap();
+
+        SpecWriter::new(temp_dir.path())
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_status(SpecStatus::InProgress),
+            )
+            .unwrap();
+
+        let after = fs::read_to_string(&readme).unwrap();
+        assert!(after.contains("---\n\n# Example"), "{after:?}");
+        assert!(!after.contains("---\n\n\r\n"), "{after:?}");
     }
 
     #[test]
