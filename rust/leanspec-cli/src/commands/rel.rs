@@ -42,21 +42,24 @@ pub fn run(specs_dir: &str, rel_args: RelArgs, output_format: &str) -> Result<()
 }
 
 fn parse_action_and_spec(args: &[String]) -> Result<(String, String), Box<dyn Error>> {
-    let Some(first) = args.first() else {
-        return Err("Usage: leanspec rel <spec> OR leanspec rel <action> <spec>".into());
-    };
-    let action = match first.as_str() {
-        ACTION_VIEW | ACTION_ADD | ACTION_REMOVE | ACTION_REMOVE_ALIAS => first.clone(),
-        _ => ACTION_VIEW.to_string(),
-    };
-    let spec = if action == ACTION_VIEW && args.len() == 1 {
-        first.clone()
-    } else {
-        args.get(1)
-            .cloned()
-            .ok_or("Spec is required for this action")?
-    };
-    Ok((action, spec))
+    const USAGE: &str = "Usage: leanspec rel <spec> OR leanspec rel <action> <spec>";
+    match args {
+        [spec] if !is_action(spec) => Ok((ACTION_VIEW.to_string(), spec.clone())),
+        [action] => Err(format!("Spec is required for `{action}`\n{USAGE}").into()),
+        [action, spec] if is_action(action) => Ok((action.clone(), spec.clone())),
+        [action, _] => Err(format!(
+            "Unknown action: {action} (expected view, add, rm or remove)\n{USAGE}"
+        )
+        .into()),
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn is_action(arg: &str) -> bool {
+    matches!(
+        arg,
+        ACTION_VIEW | ACTION_ADD | ACTION_REMOVE | ACTION_REMOVE_ALIAS
+    )
 }
 
 fn all_specs(adapter: &dyn Adapter) -> Result<Vec<SpecDoc>, AdapterError> {
@@ -248,12 +251,29 @@ fn update_relationships(
             set_parent(&mut working, &doc.id, Some(parent_id.clone()));
             new_parent = Some(Some(parent_id));
         } else {
+            // `--parent` with a value only removes that parent, so a typo
+            // cannot drop the real link; a bare `--parent` clears any parent.
+            let current = resolved_targets(&doc, PARENT, &all).into_iter().next();
+            if !parent.is_empty() {
+                let named = resolve_link_target(parent, &all).map(|d| d.id.clone());
+                let matches = current
+                    .as_ref()
+                    .is_some_and(|c| c == parent || Some(c) == named.as_ref());
+                if !matches {
+                    return Err(format!("{parent} is not the parent of {}", doc.id).into());
+                }
+            }
             set_parent(&mut working, &doc.id, None);
             new_parent = Some(None);
         }
     }
 
-    let mut depends_on = resolved_targets(&doc, DEPENDS_ON, &all);
+    let mut depends_on: Vec<String> = Vec::new();
+    for dep in resolved_targets(&doc, DEPENDS_ON, &all) {
+        if !depends_on.contains(&dep) {
+            depends_on.push(dep);
+        }
+    }
     let mut deps_changed = false;
     for dep in &rel_args.depends_on {
         if is_add {
@@ -270,7 +290,11 @@ fn update_relationships(
             // Removing never needs the target to exist: a dangling link can
             // be removed by the text it was written as.
             let dep_id = resolve_link_target(dep, &all).map(|d| d.id.clone());
+            let before = depends_on.len();
             depends_on.retain(|d| d != dep && Some(d) != dep_id.as_ref());
+            if depends_on.len() == before {
+                return Err(format!("{dep} is not a dependency of {}", doc.id).into());
+            }
         }
         deps_changed = true;
     }
@@ -296,6 +320,9 @@ fn update_relationships(
         }
     }
 
+    // Every new link list is computed before the first write. If a write
+    // fails, the specs already written get their old links back.
+    let mut writes: Vec<(String, Vec<ItemLink>, Vec<ItemLink>)> = Vec::new();
     if new_parent.is_some() || deps_changed {
         let parent = match new_parent {
             Some(p) => p,
@@ -308,30 +335,59 @@ fn update_relationships(
             target_id,
             target_title: None,
         }));
-        adapter.update(
-            &doc.id,
-            &UpdateRequest {
-                replace_links: Some(links),
-                ..Default::default()
-            },
-        )?;
+        writes.push((doc.id.clone(), links, doc.links.clone()));
     }
-
     for (child_id, parent) in child_updates {
-        let child = adapter.get(&child_id)?;
-        adapter.update(
-            &child_id,
-            &UpdateRequest {
-                replace_links: Some(links_with_parent(&child, parent)),
-                ..Default::default()
-            },
-        )?;
+        let child = all
+            .iter()
+            .find(|d| d.id == child_id)
+            .ok_or_else(|| format!("Child spec not found: {child_id}"))?;
+        writes.push((
+            child_id,
+            links_with_parent(child, parent),
+            child.links.clone(),
+        ));
     }
+    apply_writes(adapter, &writes)?;
 
     println!(
         "{} Updated relationships for {}",
         "✓".green(),
         doc.id.cyan()
     );
+    Ok(())
+}
+
+fn replace_links(adapter: &dyn Adapter, id: &str, links: &[ItemLink]) -> Result<(), AdapterError> {
+    adapter
+        .update(
+            id,
+            &UpdateRequest {
+                replace_links: Some(links.to_vec()),
+                ..Default::default()
+            },
+        )
+        .map(|_| ())
+}
+
+/// Write each spec's new links; on the first failure, restore the links of
+/// the specs already written and report the failure.
+fn apply_writes(
+    adapter: &dyn Adapter,
+    writes: &[(String, Vec<ItemLink>, Vec<ItemLink>)],
+) -> Result<(), Box<dyn Error>> {
+    for (done, (id, new_links, _)) in writes.iter().enumerate() {
+        if let Err(e) = replace_links(adapter, id, new_links) {
+            let mut message = format!("Failed to update {id}: {e}");
+            for (prev_id, _, old_links) in writes[..done].iter().rev() {
+                if let Err(undo) = replace_links(adapter, prev_id, old_links) {
+                    message.push_str(&format!(
+                        "\n  Could not restore {prev_id}: {undo}; check its links by hand"
+                    ));
+                }
+            }
+            return Err(message.into());
+        }
+    }
     Ok(())
 }

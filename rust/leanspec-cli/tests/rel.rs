@@ -94,6 +94,12 @@ fn test_rel_refuses_dependency_cycle_and_self_link() {
 
     let itself = rel(cwd, &["add", "1", "--depends-on", "1"]);
     assert!(!itself.success);
+    assert!(
+        itself.stderr.contains("depend on itself"),
+        "{}",
+        itself.stderr
+    );
+    assert!(deps_of(cwd, "001-database").is_empty());
 }
 
 #[test]
@@ -128,6 +134,7 @@ fn test_rel_parent_and_children() {
     // A parent cycle is refused.
     let cycle = rel(cwd, &["add", "1", "--parent", "2"]);
     assert!(!cycle.success);
+    assert!(cycle.stderr.contains("cycle"), "{}", cycle.stderr);
     assert!(parent_of(cwd, "001-database").is_none());
 
     // Removing a child that belongs to another parent is refused.
@@ -161,12 +168,22 @@ fn test_rel_refuses_hierarchy_and_dependency_for_one_pair() {
     );
     let as_parent = rel(cwd, &["add", "1", "--parent", "2"]);
     assert!(!as_parent.success);
+    assert!(as_parent.stderr.contains("not both for same spec pair"));
     assert!(parent_of(cwd, "002-api").is_none());
     assert!(parent_of(cwd, "001-database").is_none());
 
     assert!(rel(cwd, &["add", "3", "--parent", "1"]).success);
     let dep_on_parent = rel(cwd, &["add", "3", "--depends-on", "1"]);
     assert!(!dep_on_parent.success);
+    assert!(
+        dep_on_parent
+            .stderr
+            .contains("already has hierarchy relationship"),
+        "{}",
+        dep_on_parent.stderr
+    );
+    assert!(deps_of(cwd, "003-frontend").is_empty());
+    assert_eq!(deps_of(cwd, "002-api"), ["001-database"]);
 }
 
 #[test]
@@ -227,4 +244,150 @@ fn test_rel_without_changes_fails() {
     let result = rel(cwd, &["add", "1"]);
     assert!(!result.success);
     assert!(result.stderr.contains("No relationship changes specified"));
+}
+
+#[test]
+fn test_rel_parent_and_dependency_edits_keep_each_other() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+    setup(cwd);
+    assert!(create_spec(cwd, "auth").success);
+
+    assert!(rel(cwd, &["add", "3", "--depends-on", "2"]).success);
+    assert!(rel(cwd, &["add", "3", "--parent", "1"]).success);
+    assert_eq!(deps_of(cwd, "003-frontend"), ["002-api"]);
+    assert!(rel(cwd, &["add", "3", "--depends-on", "4"]).success);
+    assert_eq!(
+        parent_of(cwd, "003-frontend").as_deref(),
+        Some("001-database")
+    );
+    assert!(rel(cwd, &["rm", "3", "--parent"]).success);
+    assert_eq!(deps_of(cwd, "003-frontend"), ["002-api", "004-auth"]);
+    assert!(rel(cwd, &["rm", "3", "--depends-on", "2"]).success);
+    assert!(parent_of(cwd, "003-frontend").is_none());
+    assert_eq!(deps_of(cwd, "003-frontend"), ["004-auth"]);
+}
+
+#[test]
+fn test_rel_several_children_at_once() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+    setup(cwd);
+
+    assert!(rel(cwd, &["add", "1", "--child", "2", "003-frontend"]).success);
+    assert_eq!(parent_of(cwd, "002-api").as_deref(), Some("001-database"));
+    assert_eq!(
+        parent_of(cwd, "003-frontend").as_deref(),
+        Some("001-database")
+    );
+    assert!(rel(cwd, &["rm", "1", "--child", "2", "3"]).success);
+    assert!(parent_of(cwd, "002-api").is_none());
+    assert!(parent_of(cwd, "003-frontend").is_none());
+}
+
+#[test]
+fn test_rel_rm_refuses_links_that_do_not_exist() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+    setup(cwd);
+    assert!(rel(cwd, &["add", "3", "--parent", "1", "--depends-on", "2"]).success);
+    let before = read_file(&cwd.join("specs/003-frontend/README.md"));
+
+    let wrong_parent = rel(cwd, &["rm", "3", "--parent", "2"]);
+    assert!(!wrong_parent.success);
+    assert!(
+        wrong_parent
+            .stderr
+            .contains("2 is not the parent of 003-frontend"),
+        "{}",
+        wrong_parent.stderr
+    );
+    let wrong_dep = rel(cwd, &["rm", "3", "--depends-on", "1"]);
+    assert!(!wrong_dep.success);
+    assert!(
+        wrong_dep
+            .stderr
+            .contains("1 is not a dependency of 003-frontend"),
+        "{}",
+        wrong_dep.stderr
+    );
+    assert_eq!(read_file(&cwd.join("specs/003-frontend/README.md")), before);
+
+    // Naming the real parent removes it.
+    assert!(rel(cwd, &["rm", "3", "--parent", "1"]).success);
+    assert!(parent_of(cwd, "003-frontend").is_none());
+}
+
+#[test]
+fn test_rel_rejects_malformed_arguments() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+    setup(cwd);
+
+    let unknown = rel(cwd, &["002-api", "001-database"]);
+    assert!(!unknown.success);
+    assert!(
+        unknown.stderr.contains("Unknown action: 002-api"),
+        "{}",
+        unknown.stderr
+    );
+    let missing = rel(cwd, &["view"]);
+    assert!(!missing.success);
+    assert!(
+        missing.stderr.contains("Spec is required"),
+        "{}",
+        missing.stderr
+    );
+}
+
+#[test]
+fn test_rel_add_writes_duplicate_dependency_once() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+    setup(cwd);
+    let path = cwd.join("specs/003-frontend/README.md");
+    let content =
+        read_file(&path).replacen("---\n", "---\ndepends_on:\n- '1'\n- 001-database\n", 1);
+    write_file(&path, &content);
+
+    assert!(rel(cwd, &["add", "3", "--depends-on", "2"]).success);
+    assert_eq!(deps_of(cwd, "003-frontend"), ["001-database", "002-api"]);
+}
+
+/// When a later write fails, specs already written get their old links back.
+#[cfg(unix)]
+#[test]
+fn test_rel_restores_links_when_a_write_fails() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+    setup(cwd);
+    let spec_file = cwd.join("specs/001-database/README.md");
+    let child_dir = cwd.join("specs/003-frontend");
+    let before = read_file(&spec_file);
+
+    let locked =
+        |mode| std::fs::set_permissions(&child_dir, std::fs::Permissions::from_mode(mode)).unwrap();
+    locked(0o555);
+    // Root ignores directory permissions; then there is nothing to test.
+    if std::fs::write(child_dir.join("probe"), "").is_ok() {
+        locked(0o755);
+        return;
+    }
+
+    let result = rel(cwd, &["add", "1", "--depends-on", "2", "--child", "3"]);
+    locked(0o755);
+    assert!(!result.success, "{}", result.stdout);
+    assert!(
+        result.stderr.contains("Failed to update 003-frontend"),
+        "{}",
+        result.stderr
+    );
+    assert!(deps_of(cwd, "001-database").is_empty());
+    assert_eq!(parent_of(cwd, "003-frontend"), None);
+    assert_eq!(
+        frontmatter(cwd, "001-database").get("depends_on"),
+        parse_frontmatter(&before).get("depends_on")
+    );
 }
