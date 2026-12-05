@@ -1,9 +1,10 @@
-import { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import * as ToastPrimitive from '@radix-ui/react-toast';
 import { X } from 'lucide-react';
 import { cn } from '@/library';
 import { nanoid } from 'nanoid';
+import { ToastContext } from './useToast';
 
 export type ToastVariant = 'default' | 'success' | 'error';
 
@@ -17,12 +18,6 @@ export interface ToastOptions {
 interface ToastItem extends ToastOptions {
   id: string;
 }
-
-interface ToastContextValue {
-  toast: (options: ToastOptions) => void;
-}
-
-const ToastContext = createContext<ToastContextValue | null>(null);
 
 const VARIANT_STYLES: Record<ToastVariant, string> = {
   default: 'border-border bg-background text-foreground',
@@ -95,12 +90,4 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       </ToastContext.Provider>
     </ToastPrimitive.Provider>
   );
-}
-
-export function useToast(): ToastContextValue {
-  const context = useContext(ToastContext);
-  if (!context) {
-    throw new Error('useToast must be used within ToastProvider');
-  }
-  return context;
 }

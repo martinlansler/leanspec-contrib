@@ -1,14 +1,6 @@
-export {
-  StatusBadge,
-  defaultStatusConfig,
-  type StatusBadgeProps,
-} from './status-badge';
+export { StatusBadge, type StatusBadgeProps } from './status-badge';
 
-export {
-  PriorityBadge,
-  defaultPriorityConfig,
-  type PriorityBadgeProps,
-} from './priority-badge';
+export { PriorityBadge, type PriorityBadgeProps } from './priority-badge';
 
 export { SpecCard, type SpecCardProps } from './spec-card';
 
@@ -18,16 +10,16 @@ export { SpecMetadata, type SpecMetadataProps, type SpecMetadataData } from './s
 
 export { SpecTimeline, type SpecTimelineProps } from './spec-timeline';
 
-export {
-  StatusEditor,
-  defaultStatusConfig as defaultStatusEditorConfig,
-  type StatusEditorProps,
-} from './status-editor';
+export { StatusEditor, type StatusEditorProps } from './status-editor';
 
+export { PriorityEditor, type PriorityEditorProps } from './priority-editor';
+
+// Default badge configs (shared by the badge and editor components)
 export {
-  PriorityEditor,
-  defaultPriorityConfig as defaultPriorityEditorConfig,
-  type PriorityEditorProps,
-} from './priority-editor';
+  statusConfig as defaultStatusConfig,
+  statusConfig as defaultStatusEditorConfig,
+  priorityConfig as defaultPriorityConfig,
+  priorityConfig as defaultPriorityEditorConfig,
+} from '@/lib/badge-config';
 
 export { TagsEditor, type TagsEditorProps } from './tags-editor';

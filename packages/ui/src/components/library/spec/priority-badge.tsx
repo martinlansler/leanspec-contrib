@@ -15,8 +15,6 @@ import { cn } from '@/lib/utils';
 import { priorityConfig as defaultPriorityConfig } from '@/lib/badge-config';
 import type { SpecPriority } from '@/types/specs';
 
-export { defaultPriorityConfig };
-
 export interface PriorityBadgeProps {
   /** The priority to display */
   priority: string;

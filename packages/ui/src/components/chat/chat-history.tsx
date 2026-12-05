@@ -1,5 +1,5 @@
 import { MessageSquare, Trash2, Search } from 'lucide-react';
-import { useChat } from '../../contexts/ChatContext';
+import { useChat } from '../../contexts/useChat';
 import { Input, cn } from '@/library';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';

@@ -1,6 +1,5 @@
 "use client";
 
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   Collapsible,
@@ -15,14 +14,7 @@ import {
 } from "../ui/tooltip";
 import { cn } from "@/lib/utils";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
-import {
-  CheckCircleIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  CircleIcon,
-  ClockIcon,
-  XCircleIcon,
-} from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
 import { isValidElement, useMemo, useState, useTransition } from "react";
 import { useTranslation } from "react-i18next";
@@ -35,6 +27,7 @@ import {
 } from "./code-block";
 import { getTruncatedText } from "../../chat/tool-result-utils";
 import { getToolPrefixIcon, humanizeToolName } from "./tool-icon-registry";
+import { getStatusBadge } from "./tool-status-badge";
 import { ToolDuration } from "./tool-duration";
 
 /* -------------------------------------------------------------------------- */
@@ -70,48 +63,15 @@ export type ToolHeaderProps = {
   );
 
 /* -------------------------------------------------------------------------- */
-/*  Status badge (original style with icons)                                  */
-/* -------------------------------------------------------------------------- */
-
-const statusLabels: Record<ToolPart["state"], string> = {
-  "approval-requested": "Awaiting Approval",
-  "approval-responded": "Responded",
-  "input-available": "Running",
-  "input-streaming": "Pending",
-  "output-available": "Completed",
-  "output-denied": "Denied",
-  "output-error": "Error",
-};
-
-const statusIcons: Record<ToolPart["state"], ReactNode> = {
-  "approval-requested": <ClockIcon className="size-4 text-yellow-600" />,
-  "approval-responded": <CheckCircleIcon className="size-4 text-blue-600" />,
-  "input-available": <ClockIcon className="size-4 animate-pulse" />,
-  "input-streaming": <CircleIcon className="size-4" />,
-  "output-available": <CheckCircleIcon className="size-4 text-green-600" />,
-  "output-denied": <XCircleIcon className="size-4 text-orange-600" />,
-  "output-error": <XCircleIcon className="size-4 text-red-600" />,
-};
-
-export const getStatusBadge = (status: ToolPart["state"]) => (
-  <Badge className="gap-1.5 rounded-full text-xs flex-0" variant="secondary">
-    {statusIcons[status]}
-    {statusLabels[status]}
-  </Badge>
-);
-
-/* -------------------------------------------------------------------------- */
 /*  ToolHeader                                                                */
 /* -------------------------------------------------------------------------- */
 
 export const ToolHeader = ({
   className,
   title,
-  description: _description,
   type,
   state,
   toolName,
-  ...props
 }: ToolHeaderProps) => {
   const derivedName =
     type === "dynamic-tool" ? toolName : type.split("-").slice(1).join("-");
@@ -128,7 +88,6 @@ export const ToolHeader = ({
         "flex w-full items-center justify-between gap-4 p-3",
         className
       )}
-      {...props}
     >
       <div className="flex items-center gap-2 min-w-0">
         <TooltipProvider>

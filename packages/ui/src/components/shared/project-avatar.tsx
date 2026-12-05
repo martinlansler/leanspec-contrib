@@ -1,4 +1,4 @@
-import { ProjectAvatar as UIProjectAvatar, getColorFromString } from '@/library';
+import { ProjectAvatar as UIProjectAvatar } from '@/library';
 
 interface ProjectAvatarProps {
   name: string;
@@ -25,6 +25,3 @@ export function ProjectAvatar({
     />
   );
 }
-
-// Re-export for backward compatibility
-export { getColorFromString as getColorForName };
