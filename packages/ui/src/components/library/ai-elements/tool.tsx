@@ -69,10 +69,15 @@ export type ToolHeaderProps = {
 export const ToolHeader = ({
   className,
   title,
+  description,
   type,
   state,
   toolName,
+  ...props
 }: ToolHeaderProps) => {
+  // `description` is accepted for API compatibility but is not rendered and
+  // must not be forwarded to the DOM.
+  void description;
   const derivedName =
     type === "dynamic-tool" ? toolName : type.split("-").slice(1).join("-");
   const resolvedToolName =
@@ -88,6 +93,7 @@ export const ToolHeader = ({
         "flex w-full items-center justify-between gap-4 p-3",
         className
       )}
+      {...props}
     >
       <div className="flex items-center gap-2 min-w-0">
         <TooltipProvider>
