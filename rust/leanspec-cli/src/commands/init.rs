@@ -426,20 +426,12 @@ fn scaffold_config(config_dir: &Path, draft_status_enabled: bool) -> Result<(), 
     let config_file = config_dir.join("config.json");
     if !config_file.exists() {
         let default_config = format!(
+            // Only keys something reads. Spec size limits are fixed in code
+            // (see `leanspec validate`), so no `validation` block is written.
             r#"{{
   "specsDir": "specs",
-    "draftStatus": {{
-        "enabled": {}
-    }},
-  "validation": {{
-    "maxLines": 400,
-    "warnLines": 200,
-    "maxTokens": 5000,
-    "warnTokens": 3500
-  }},
-  "features": {{
-    "tokenCounting": true,
-    "dependencyGraph": true
+  "draftStatus": {{
+    "enabled": {}
   }}
 }}
 "#,
@@ -1086,6 +1078,23 @@ fn find_project_root(start: &Path) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scaffold_config_writes_draft_status_choice() {
+        for enabled in [true, false] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            scaffold_config(tmp.path(), enabled).unwrap();
+            let text = fs::read_to_string(tmp.path().join("config.json")).unwrap();
+            let config: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(
+                config,
+                serde_json::json!({
+                    "specsDir": "specs",
+                    "draftStatus": { "enabled": enabled }
+                })
+            );
+        }
+    }
 
     #[test]
     fn parse_owner_repo_accepts_simple_pair() {
