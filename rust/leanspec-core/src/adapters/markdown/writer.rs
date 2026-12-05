@@ -179,10 +179,10 @@ impl SpecWriter {
         let yaml_str = serde_yaml::to_string(frontmatter)
             .map_err(|e| WriteError::SerializationError(e.to_string()))?;
 
-        // Rebuild: frontmatter + body
-        // Ensure body starts with a newline after the closing ---
-        let body = original_content.trim_start_matches('\n');
-        Ok(format!("---\n{}---\n{}", yaml_str, body))
+        // Rebuild with exactly one blank line between frontmatter and body,
+        // the layout `create` writes (CRLF files included).
+        let body = original_content.trim_start_matches(['\r', '\n']);
+        Ok(format!("---\n{}---\n\n{}", yaml_str, body))
     }
 
     /// Atomically write content to a file
@@ -352,6 +352,52 @@ Test content here.
             .unwrap();
         assert_eq!(again.transitions.len(), 1);
         assert_eq!(again.updated_at, fm.updated_at);
+    }
+
+    #[test]
+    fn update_keeps_blank_line_between_frontmatter_and_title() {
+        let temp_dir = TempDir::new().unwrap();
+        let specs_dir = temp_dir.path();
+        let readme = create_test_spec(specs_dir, "001-example-feature");
+        let before = fs::read_to_string(&readme).unwrap();
+        assert!(before.contains("---\n\n# "), "fixture: {before}");
+
+        SpecWriter::new(specs_dir)
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_status(SpecStatus::InProgress),
+            )
+            .unwrap();
+
+        let after = fs::read_to_string(&readme).unwrap();
+        assert!(after.contains("---\n\n# "), "{after}");
+        // The body is otherwise unchanged.
+        let body = |s: &str| s.split_once("\n---\n").unwrap().1.trim_start().to_string();
+        assert_eq!(body(&after), body(&before));
+    }
+
+    #[test]
+    fn update_of_crlf_spec_keeps_a_single_blank_line() {
+        let temp_dir = TempDir::new().unwrap();
+        let spec_dir = temp_dir.path().join("001-example-feature");
+        fs::create_dir_all(&spec_dir).unwrap();
+        let readme = spec_dir.join("README.md");
+        fs::write(
+            &readme,
+            "---\r\nstatus: planned\r\ncreated: 2025-01-01\r\n---\r\n\r\n# Example\r\n\r\nBody.\r\n",
+        )
+        .unwrap();
+
+        SpecWriter::new(temp_dir.path())
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_status(SpecStatus::InProgress),
+            )
+            .unwrap();
+
+        let after = fs::read_to_string(&readme).unwrap();
+        assert!(after.contains("---\n\n# Example"), "{after:?}");
+        assert!(!after.contains("---\n\n\r\n"), "{after:?}");
     }
 
     #[test]
