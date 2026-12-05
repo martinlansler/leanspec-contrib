@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Outlet, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Settings, Palette, Cpu, Server, ChevronLeft, ChevronRight, X } from 'lucide-react';
@@ -16,10 +16,12 @@ export function SettingsLayout() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const { settingsSidebarCollapsed: collapsed, toggleSettingsSidebar } = useLayoutStore();
 
-  // Close mobile sidebar on route change
-  useEffect(() => {
+  // Close mobile sidebar on route change (adjusting state during render)
+  const [prevPathname, setPrevPathname] = useState(location.pathname);
+  if (location.pathname !== prevPathname) {
+    setPrevPathname(location.pathname);
     setMobileOpen(false);
-  }, [location.pathname]);
+  }
 
   if (projectLoading) {
     return <SettingsSkeleton />;

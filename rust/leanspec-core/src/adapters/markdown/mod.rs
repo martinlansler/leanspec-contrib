@@ -29,7 +29,7 @@ use crate::model::{
 };
 use crate::search::{search_specs_with_options, SearchOptions as LegacySearchOptions};
 use archiver::SpecArchiver;
-use loader::SpecLoader;
+use loader::{LoadError, SpecLoader};
 use writer::{MetadataUpdate, SpecWriter};
 
 /// Metadata field keys declared by the markdown adapter schema.
@@ -336,6 +336,20 @@ impl MarkdownAdapter {
 
     pub fn specs_dir(&self) -> &Path {
         &self.specs_dir
+    }
+
+    /// Directory of the spec `id` resolves to, using the same lookup as
+    /// [`Adapter::get`]: a directory name, a bare number (exact match only),
+    /// or a partial name.
+    pub fn spec_dir(&self, id: &str) -> Result<PathBuf, AdapterError> {
+        let info = SpecLoader::new(&self.specs_dir)
+            .load(id)
+            .map_err(|e| load_error(id, e))?
+            .ok_or_else(|| AdapterError::NotFound(id.to_string()))?;
+        info.file_path
+            .parent()
+            .map(Path::to_path_buf)
+            .ok_or_else(|| AdapterError::NotFound(id.to_string()))
     }
 
     /// Invalidate cached spec entries for a changed path on disk.
@@ -649,14 +663,30 @@ pub fn umbrella_completion_for_docs(
     }
 }
 
+/// Read a single-select field. Accepts [`FieldValue::String`] (the canonical
+/// single-select shape) and, for tolerance, a one-element
+/// [`FieldValue::Strings`]. Any other shape is rejected so a value the caller
+/// supplied is never silently dropped.
+fn single_select<'a>(
+    fields: &'a HashMap<String, FieldValue>,
+    key: &str,
+) -> Result<Option<&'a str>, AdapterError> {
+    match fields.get(key) {
+        None => Ok(None),
+        Some(FieldValue::String(s)) => Ok(Some(s.as_str())),
+        Some(FieldValue::Strings(v)) if v.len() == 1 => Ok(Some(v[0].as_str())),
+        Some(other) => Err(AdapterError::InvalidField {
+            adapter: "markdown".into(),
+            reason: format!("field '{key}' expects a single string value, got {other:?}"),
+        }),
+    }
+}
+
 fn fields_to_frontmatter(
     fields: &HashMap<String, FieldValue>,
     links: &[ItemLink],
 ) -> Result<SpecFrontmatter, AdapterError> {
-    let status_str = fields
-        .get(field::STATUS)
-        .and_then(|v| v.as_str())
-        .unwrap_or("draft");
+    let status_str = single_select(fields, field::STATUS)?.unwrap_or("draft");
     let status = SpecStatus::from_str(status_str).map_err(|e| AdapterError::InvalidField {
         adapter: "markdown".into(),
         reason: e,
@@ -668,7 +698,7 @@ fn fields_to_frontmatter(
         .map(|s| s.to_string())
         .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%d").to_string());
 
-    let priority = match fields.get(field::PRIORITY).and_then(|v| v.as_str()) {
+    let priority = match single_select(fields, field::PRIORITY)? {
         Some(p) => Some(
             SpecPriority::from_str(p).map_err(|e| AdapterError::InvalidField {
                 adapter: "markdown".into(),
@@ -823,14 +853,14 @@ fn fields_to_metadata_update(
 ) -> Result<MetadataUpdate, AdapterError> {
     let mut update = MetadataUpdate::new();
 
-    if let Some(FieldValue::String(v)) = fields.get(field::STATUS) {
+    if let Some(v) = single_select(fields, field::STATUS)? {
         let status = SpecStatus::from_str(v).map_err(|e| AdapterError::InvalidField {
             adapter: "markdown".into(),
             reason: e,
         })?;
         update = update.with_status(status);
     }
-    if let Some(FieldValue::String(v)) = fields.get(field::PRIORITY) {
+    if let Some(v) = single_select(fields, field::PRIORITY)? {
         let priority = SpecPriority::from_str(v).map_err(|e| AdapterError::InvalidField {
             adapter: "markdown".into(),
             reason: e,
@@ -888,10 +918,7 @@ impl Adapter for MarkdownAdapter {
         let loader = SpecLoader::new(&self.specs_dir);
         let info = loader
             .load(id)
-            .map_err(|e| AdapterError::ParseError {
-                path: id.to_string(),
-                reason: e.to_string(),
-            })?
+            .map_err(|e| load_error(id, e))?
             .ok_or_else(|| AdapterError::NotFound(id.to_string()))?;
         Ok(spec_info_to_doc(&info))
     }
@@ -974,6 +1001,9 @@ impl Adapter for MarkdownAdapter {
             .update_metadata(id, meta_update)
             .map_err(|e| match e {
                 writer::WriteError::NotFound(p) => AdapterError::NotFound(p),
+                writer::WriteError::LoadError(e @ LoadError::AmbiguousNumber { .. }) => {
+                    load_error(id, e)
+                }
                 other => AdapterError::IoError(std::io::Error::other(other.to_string())),
             })?;
 
@@ -982,10 +1012,7 @@ impl Adapter for MarkdownAdapter {
         let loader = SpecLoader::new(&self.specs_dir);
         let spec = loader
             .load(id)
-            .map_err(|e| AdapterError::ParseError {
-                path: id.to_string(),
-                reason: e.to_string(),
-            })?
+            .map_err(|e| load_error(id, e))?
             .ok_or_else(|| AdapterError::NotFound(id.to_string()))?;
 
         let mut frontmatter = spec.frontmatter.clone();
@@ -1088,6 +1115,9 @@ impl Adapter for MarkdownAdapter {
             .archive(id)
             .map_err(|e| match e {
                 archiver::ArchiveError::NotFound(p) => AdapterError::NotFound(p),
+                archiver::ArchiveError::LoadError(e @ LoadError::AmbiguousNumber { .. }) => {
+                    load_error(id, e)
+                }
                 other => AdapterError::IoError(std::io::Error::other(other.to_string())),
             })
     }
@@ -1188,6 +1218,21 @@ fn slug_sanitize(s: &str) -> String {
         .to_string()
 }
 
+/// Map a loader error for `id` to an [`AdapterError`]. An ambiguous spec
+/// number is a problem with the caller's id, not a parse failure.
+fn load_error(id: &str, e: LoadError) -> AdapterError {
+    match e {
+        LoadError::AmbiguousNumber { .. } => AdapterError::InvalidField {
+            adapter: "markdown".into(),
+            reason: e.to_string(),
+        },
+        other => AdapterError::ParseError {
+            path: id.to_string(),
+            reason: other.to_string(),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1203,6 +1248,38 @@ mod tests {
             "---\nstatus: {status}\ncreated: '2025-01-01'\n{priority_line}---\n\n# Test {name}\n\nBody.\n"
         );
         std::fs::write(spec_dir.join("README.md"), content).unwrap();
+    }
+
+    #[test]
+    fn get_by_number_returns_exact_spec_and_rejects_ambiguous() {
+        let tmp = TempDir::new().unwrap();
+        write_spec(tmp.path(), "018-foo", "planned", None);
+        write_spec(tmp.path(), "188-bar", "planned", None);
+        let adapter = MarkdownAdapter::new(tmp.path());
+
+        assert_eq!(adapter.get("18").unwrap().id, "018-foo");
+        assert_eq!(adapter.get("188").unwrap().id, "188-bar");
+        assert!(matches!(
+            adapter.get("8"),
+            Err(AdapterError::NotFound(id)) if id == "8"
+        ));
+        assert_eq!(adapter.spec_dir("18").unwrap(), tmp.path().join("018-foo"));
+        assert!(matches!(
+            adapter.spec_dir("8"),
+            Err(AdapterError::NotFound(_))
+        ));
+
+        write_spec(tmp.path(), "018-baz", "planned", None);
+        match adapter.get("18") {
+            Err(AdapterError::InvalidField { reason, .. }) => {
+                assert!(reason.contains("018-baz, 018-foo"), "{reason}");
+            }
+            other => panic!("expected InvalidField, got {other:?}"),
+        }
+        assert!(matches!(
+            adapter.spec_dir("18"),
+            Err(AdapterError::InvalidField { .. })
+        ));
     }
 
     #[test]
@@ -1363,6 +1440,149 @@ mod tests {
             doc.field(field::TAGS).and_then(|v| v.as_strings()),
             Some(&["alpha".to_string()][..]),
         );
+    }
+
+    #[test]
+    fn create_and_update_accept_single_element_strings_for_enums() {
+        let tmp = TempDir::new().unwrap();
+        let specs = tmp.path().join("specs");
+        std::fs::create_dir_all(&specs).unwrap();
+        let adapter = MarkdownAdapter::new(&specs);
+
+        let mut fields = HashMap::new();
+        fields.insert(
+            field::STATUS.into(),
+            FieldValue::Strings(vec!["planned".into()]),
+        );
+        fields.insert(
+            field::PRIORITY.into(),
+            FieldValue::Strings(vec!["high".into()]),
+        );
+        let doc = adapter
+            .create(&CreateRequest {
+                slug: Some("example-feature".into()),
+                title: "Example Feature".into(),
+                schema_id: None,
+                fields,
+                links: vec![],
+            })
+            .unwrap();
+        assert_eq!(doc.field_str(field::STATUS), Some("planned"));
+        assert_eq!(doc.field_str(field::PRIORITY), Some("high"));
+
+        let mut fields = HashMap::new();
+        fields.insert(
+            field::STATUS.into(),
+            FieldValue::Strings(vec!["in-progress".into()]),
+        );
+        fields.insert(
+            field::PRIORITY.into(),
+            FieldValue::Strings(vec!["low".into()]),
+        );
+        let doc = adapter
+            .update(
+                &doc.id,
+                &UpdateRequest {
+                    fields,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(doc.field_str(field::STATUS), Some("in-progress"));
+        assert_eq!(doc.field_str(field::PRIORITY), Some("low"));
+    }
+
+    #[test]
+    fn update_rejects_unsupported_enum_shapes_and_values() {
+        let tmp = TempDir::new().unwrap();
+        let specs = tmp.path().join("specs");
+        std::fs::create_dir_all(&specs).unwrap();
+        write_spec(&specs, "001-test", "planned", None);
+        let adapter = MarkdownAdapter::new(&specs);
+
+        let cases = [
+            FieldValue::Strings(vec!["planned".into(), "complete".into()]),
+            FieldValue::Strings(vec![]),
+            FieldValue::Bool(true),
+            FieldValue::from("not-a-status"),
+        ];
+        for value in cases {
+            let mut fields = HashMap::new();
+            fields.insert(field::STATUS.into(), value.clone());
+            let err = adapter
+                .update(
+                    "001-test",
+                    &UpdateRequest {
+                        fields,
+                        ..Default::default()
+                    },
+                )
+                .unwrap_err();
+            assert!(
+                matches!(err, AdapterError::InvalidField { .. }),
+                "{value:?} -> {err:?}"
+            );
+        }
+        let doc = adapter.get("001-test").unwrap();
+        assert_eq!(doc.field_str(field::STATUS), Some("planned"));
+    }
+
+    #[test]
+    fn create_and_update_reject_bad_status_and_priority() {
+        let tmp = TempDir::new().unwrap();
+        let specs = tmp.path().join("specs");
+        std::fs::create_dir_all(&specs).unwrap();
+        write_spec(&specs, "001-test", "planned", Some("low"));
+        let adapter = MarkdownAdapter::new(&specs);
+
+        let bad = [
+            (field::STATUS, FieldValue::from("not-a-status")),
+            (field::STATUS, FieldValue::Strings(vec![])),
+            (field::PRIORITY, FieldValue::from("urgent-ish")),
+            (
+                field::PRIORITY,
+                FieldValue::Strings(vec!["low".into(), "high".into()]),
+            ),
+            (field::PRIORITY, FieldValue::Number(1.0)),
+        ];
+        for (key, value) in bad {
+            let mut fields = HashMap::new();
+            fields.insert(key.to_string(), value.clone());
+
+            let err = adapter
+                .create(&CreateRequest {
+                    slug: Some("example-feature".into()),
+                    title: "Example Feature".into(),
+                    schema_id: None,
+                    fields: fields.clone(),
+                    links: vec![],
+                })
+                .unwrap_err();
+            assert!(
+                matches!(err, AdapterError::InvalidField { .. }),
+                "create {key}={value:?} -> {err:?}"
+            );
+
+            let err = adapter
+                .update(
+                    "001-test",
+                    &UpdateRequest {
+                        fields,
+                        ..Default::default()
+                    },
+                )
+                .unwrap_err();
+            assert!(
+                matches!(err, AdapterError::InvalidField { .. }),
+                "update {key}={value:?} -> {err:?}"
+            );
+        }
+
+        // Nothing was created and the existing spec is unchanged.
+        let docs = adapter.list(&ListFilter::default()).unwrap();
+        assert_eq!(docs.len(), 1);
+        assert_eq!(docs[0].field_str(field::STATUS), Some("planned"));
+        assert_eq!(docs[0].field_str(field::PRIORITY), Some("low"));
     }
 
     #[test]

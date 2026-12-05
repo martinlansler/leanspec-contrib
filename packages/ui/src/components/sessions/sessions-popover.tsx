@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Pause, Play, Square, TerminalSquare, Plus, X, Filter } from 'lucide-react';
@@ -30,24 +30,26 @@ export function SessionsPopover() {
     setSpecFilter,
   } = useSessionsUiStore();
 
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(isDrawerOpen);
   const [createOpen, setCreateOpen] = useState(false);
   const [activeLogSessionId, setActiveLogSessionId] = useState<string | null>(null);
-  const prevCreateDialogNonce = useRef(createDialogNonce);
+  const [prevIsDrawerOpen, setPrevIsDrawerOpen] = useState(isDrawerOpen);
+  const [prevCreateDialogNonce, setPrevCreateDialogNonce] = useState(createDialogNonce);
 
   // Sync store-driven open state with local popover state
-  useEffect(() => {
+  // (adjusting state during render when the store value changes)
+  if (isDrawerOpen !== prevIsDrawerOpen) {
+    setPrevIsDrawerOpen(isDrawerOpen);
     if (isDrawerOpen && !open) {
       setOpen(true);
     }
-  }, [isDrawerOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  }
 
-  useEffect(() => {
-    if (createDialogNonce === prevCreateDialogNonce.current) return;
-    prevCreateDialogNonce.current = createDialogNonce;
+  if (createDialogNonce !== prevCreateDialogNonce) {
+    setPrevCreateDialogNonce(createDialogNonce);
     setOpen(false);
     setCreateOpen(true);
-  }, [createDialogNonce]);
+  }
 
   const handleOpenChange = useCallback((nextOpen: boolean) => {
     setOpen(nextOpen);

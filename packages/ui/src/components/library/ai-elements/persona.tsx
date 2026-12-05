@@ -10,7 +10,14 @@ import {
   useViewModelInstanceColor,
 } from "@rive-app/react-webgl2";
 import type { FC, ReactNode } from "react";
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 export type PersonaState =
   | "idle"
@@ -33,6 +40,15 @@ interface PersonaProps {
 
 // The state machine name is always 'default' for Elements AI visuals
 const stateMachine = "default";
+
+type StateMachineInput = ReturnType<typeof useStateMachineInput>;
+
+/** Push a value into a Rive state-machine input (an external system). */
+const setInputValue = (input: StateMachineInput, value: boolean) => {
+  if (input) {
+    input.value = value;
+  }
+};
 
 const sources = {
   obsidian: {
@@ -193,14 +209,16 @@ export const Persona: FC<PersonaProps> = memo(
       onPlay,
       onStop,
     });
-    callbacksRef.current = {
-      onLoad,
-      onLoadError,
-      onReady,
-      onPause,
-      onPlay,
-      onStop,
-    };
+    useLayoutEffect(() => {
+      callbacksRef.current = {
+        onLoad,
+        onLoadError,
+        onReady,
+        onPause,
+        onPlay,
+        onStop,
+      };
+    });
 
     const stableCallbacks = useMemo(
       () => ({
@@ -245,18 +263,10 @@ export const Persona: FC<PersonaProps> = memo(
     const asleepInput = useStateMachineInput(rive, stateMachine, "asleep");
 
     useEffect(() => {
-      if (listeningInput) {
-        listeningInput.value = state === "listening";
-      }
-      if (thinkingInput) {
-        thinkingInput.value = state === "thinking";
-      }
-      if (speakingInput) {
-        speakingInput.value = state === "speaking";
-      }
-      if (asleepInput) {
-        asleepInput.value = state === "asleep";
-      }
+      setInputValue(listeningInput, state === "listening");
+      setInputValue(thinkingInput, state === "thinking");
+      setInputValue(speakingInput, state === "speaking");
+      setInputValue(asleepInput, state === "asleep");
     }, [state, listeningInput, thinkingInput, speakingInput, asleepInput]);
 
     const Component = source.hasModel ? PersonaWithModel : PersonaWithoutModel;

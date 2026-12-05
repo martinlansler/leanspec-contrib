@@ -177,7 +177,7 @@ export function SessionsNavSidebar({ mobileOpen = false, onMobileOpenChange }: S
         </div>
       );
     },
-    [activeSessionId, filteredSessions, formatSessionDuration, handleSessionClick, i18n.language, t]
+    [activeSessionId, filteredSessions, handleSessionClick, i18n.language]
   );
 
   const sidebarVisible = mobileOpen || !collapsed;

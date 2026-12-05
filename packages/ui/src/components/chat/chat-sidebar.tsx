@@ -2,7 +2,7 @@ import { useState, useEffect, useRef, useCallback, type KeyboardEvent } from 're
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import dayjs from 'dayjs';
-import { useChat } from '../../contexts/ChatContext';
+import { useChat } from '../../contexts/useChat';
 import { useMediaQuery } from '../../hooks/use-media-query';
 import {
   cn,

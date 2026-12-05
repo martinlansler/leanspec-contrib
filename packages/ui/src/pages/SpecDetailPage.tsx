@@ -24,6 +24,7 @@ import { ValidationDialog } from '../components/specs/validation-dialog';
 import { SpecDetailHeader } from '../components/spec-detail/spec-detail-header';
 import { SubSpecTabs, type EnrichedSubSpec } from '../components/spec-detail/sub-spec-tabs';
 import { SpecDetailContent } from '../components/spec-detail/spec-detail-content';
+import { useKeyedFetch } from '../hooks/useKeyedFetch';
 
 /**
  * Optimistically toggle a checkbox in markdown content.
@@ -67,11 +68,7 @@ export function SpecDetailPage() {
   const [relationshipsDialogOpen, setRelationshipsDialogOpen] = useState(false);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [tokenDialogOpen, setTokenDialogOpen] = useState(false);
-  const [tokenDialogLoading, setTokenDialogLoading] = useState(false);
-  const [tokenDialogData, setTokenDialogData] = useState<SpecTokenResponse | null>(null);
   const [validationDialogOpen, setValidationDialogOpen] = useState(false);
-  const [validationDialogLoading, setValidationDialogLoading] = useState(false);
-  const [validationDialogData, setValidationDialogData] = useState<SpecValidationResponse | null>(null);
   const [asyncMetadata, setAsyncMetadata] = useState<{
     tokenCount?: number;
     tokenStatus?: import('../types/api').TokenStatus;
@@ -81,7 +78,7 @@ export function SpecDetailPage() {
   const { setMobileOpen } = useSpecDetailLayoutContext();
   const { openDrawer } = useSessionsUiStore();
   const sessionsQuery = useSessions(resolvedProjectId ?? null);
-  const sessions = sessionsQuery.data ?? [];
+  const sessions = useMemo(() => sessionsQuery.data ?? [], [sessionsQuery.data]);
   const specQuery = useSpecDetail(resolvedProjectId ?? null, specName ?? null);
   const backend = getBackend();
 
@@ -92,10 +89,22 @@ export function SpecDetailPage() {
     await specQuery.refetch();
   }, [specQuery]);
 
+  // Reset async metadata when switching to another spec/project
+  // (adjusting state during render instead of in the fetch effect)
+  const asyncMetadataKey = spec?.specName && resolvedProjectId
+    ? `${resolvedProjectId}:${spec.specName}`
+    : null;
+  const [prevAsyncMetadataKey, setPrevAsyncMetadataKey] = useState<string | null>(null);
+  if (asyncMetadataKey !== prevAsyncMetadataKey) {
+    setPrevAsyncMetadataKey(asyncMetadataKey);
+    if (asyncMetadataKey) {
+      setAsyncMetadata({});
+    }
+  }
+
   // Fetch tokens and validation asynchronously
   useEffect(() => {
     if (!spec?.specName || !resolvedProjectId) return;
-    setAsyncMetadata({});
 
     const specId = spec.specName;
     void (async () => {
@@ -112,50 +121,84 @@ export function SpecDetailPage() {
     })();
   }, [backend, resolvedProjectId, spec?.specName]);
 
-  useEffect(() => {
-    if (!specQuery.data) return;
-    setSpec(specQuery.data);
-    setError(null);
-    setLoading(false);
-  }, [specQuery.data]);
+  // Sync local state from the spec query (adjusting state during render when
+  // its inputs change, instead of in effects)
+  const [prevSpecData, setPrevSpecData] = useState<typeof specQuery.data>(undefined);
+  if (specQuery.data !== prevSpecData) {
+    setPrevSpecData(specQuery.data);
+    if (specQuery.data) {
+      setSpec(specQuery.data);
+      setError(null);
+      setLoading(false);
+    }
+  }
 
-  useEffect(() => {
-    if (!specQuery.error) return;
-    setError(describeError(specQuery.error));
-    setLoading(false);
-  }, [describeError, specQuery.error]);
+  // Re-describe when the error changes or its message does (e.g. language
+  // switch). Compared by the query's error object and the message string,
+  // both stable between renders, so this cannot loop.
+  const specErrorMessage = specQuery.error ? describeError(specQuery.error) : null;
+  const [prevSpecError, setPrevSpecError] = useState<unknown>(null);
+  const [prevSpecErrorMessage, setPrevSpecErrorMessage] = useState<string | null>(null);
+  if (prevSpecError !== specQuery.error || prevSpecErrorMessage !== specErrorMessage) {
+    setPrevSpecError(specQuery.error);
+    setPrevSpecErrorMessage(specErrorMessage);
+    if (specErrorMessage !== null) {
+      setError(specErrorMessage);
+      setLoading(false);
+    }
+  }
 
-  useEffect(() => {
+  const [prevLoadingInputs, setPrevLoadingInputs] = useState<{
+    isLoading: boolean;
+    specName: string | undefined;
+    projectId: string | undefined;
+  } | null>(null);
+  if (
+    prevLoadingInputs?.isLoading !== specQuery.isLoading ||
+    prevLoadingInputs?.specName !== specName ||
+    prevLoadingInputs?.projectId !== resolvedProjectId
+  ) {
+    setPrevLoadingInputs({ isLoading: specQuery.isLoading, specName, projectId: resolvedProjectId });
     if (specQuery.isLoading) setLoading(true);
-  }, [specQuery.isLoading, specName, resolvedProjectId]);
+  }
 
-  useEffect(() => {
-    if (!tokenDialogOpen || !resolvedProjectId || !spec?.specName) return;
-    setTokenDialogLoading(true);
-    backend.getSpecTokens(resolvedProjectId, spec.specName)
-      .then((data) => setTokenDialogData(data))
-      .catch(() => setTokenDialogData(null))
-      .finally(() => setTokenDialogLoading(false));
-  }, [backend, resolvedProjectId, spec?.specName, tokenDialogOpen]);
+  // Token / validation dialogs: fetch while open; loading is derived from
+  // whether the response for the current project+spec has arrived.
+  const dialogSpecName = spec?.specName;
+  const dialogRequestKey = resolvedProjectId && dialogSpecName
+    ? JSON.stringify([resolvedProjectId, dialogSpecName])
+    : null;
+  const fetchDialogTokens = useCallback(
+    () => (resolvedProjectId && dialogSpecName
+      ? backend.getSpecTokens(resolvedProjectId, dialogSpecName)
+      : Promise.resolve(null)),
+    [backend, resolvedProjectId, dialogSpecName]
+  );
+  const fetchDialogValidation = useCallback(
+    () => (resolvedProjectId && dialogSpecName
+      ? backend.getSpecValidation(resolvedProjectId, dialogSpecName)
+      : Promise.resolve(null)),
+    [backend, resolvedProjectId, dialogSpecName]
+  );
+  const { data: tokenDialogData, loading: tokenDialogLoading } =
+    useKeyedFetch<SpecTokenResponse | null>(tokenDialogOpen ? dialogRequestKey : null, fetchDialogTokens);
+  const { data: validationDialogData, loading: validationDialogLoading } =
+    useKeyedFetch<SpecValidationResponse | null>(
+      validationDialogOpen ? dialogRequestKey : null,
+      fetchDialogValidation
+    );
 
-  useEffect(() => {
-    if (!validationDialogOpen || !resolvedProjectId || !spec?.specName) return;
-    setValidationDialogLoading(true);
-    backend.getSpecValidation(resolvedProjectId, spec.specName)
-      .then((data) => setValidationDialogData(data))
-      .catch(() => setValidationDialogData(null))
-      .finally(() => setValidationDialogLoading(false));
-  }, [backend, resolvedProjectId, spec?.specName, validationDialogOpen]);
+  const currentSpecName = spec?.specName;
 
   const activeSessionsCount = useMemo(() => {
-    if (!spec?.specName) return 0;
-    return sessions.filter(s => (s.specIds?.includes(spec.specName) ?? false) && (s.status === 'running' || s.status === 'pending')).length;
-  }, [sessions, spec?.specName]);
+    if (!currentSpecName) return 0;
+    return sessions.filter(s => (s.specIds?.includes(currentSpecName) ?? false) && (s.status === 'running' || s.status === 'pending')).length;
+  }, [sessions, currentSpecName]);
 
   const totalSessionsCount = useMemo(() => {
-    if (!spec?.specName) return 0;
-    return sessions.filter(s => s.specIds?.includes(spec.specName) ?? false).length;
-  }, [sessions, spec?.specName]);
+    if (!currentSpecName) return 0;
+    return sessions.filter(s => s.specIds?.includes(currentSpecName) ?? false).length;
+  }, [sessions, currentSpecName]);
 
   const subSpecs: EnrichedSubSpec[] = useMemo(() => {
     const raw = (spec?.subSpecs as unknown) ?? (spec?.metadata?.sub_specs as unknown);
@@ -196,7 +239,7 @@ export function SpecDetailPage() {
   };
 
   const handleChecklistToggle = useCallback(async (itemText: string, checked: boolean) => {
-    if (!spec?.specName) return;
+    if (!currentSpecName) return;
 
     if (!currentSubSpec) {
       setSpec((prev) => {
@@ -219,13 +262,13 @@ export function SpecDetailPage() {
     }
 
     try {
-      await api.toggleSpecChecklist(spec.specName, [{ itemText, checked }], { subspec: currentSubSpec || undefined });
+      await api.toggleSpecChecklist(currentSpecName, [{ itemText, checked }], { subspec: currentSubSpec || undefined });
       void specQuery.refetch();
     } catch (err) {
       console.error('Failed to toggle checklist item:', err);
       void specQuery.refetch();
     }
-  }, [spec?.specName, currentSubSpec, specQuery]);
+  }, [currentSpecName, currentSubSpec, specQuery]);
 
   const handleSubSpecSwitch = (file: string | null) => {
     const newUrl = file
@@ -372,7 +415,7 @@ export function SpecDetailPage() {
       {spec?.specName && tokenDialogOpen && (
         <TokenDetailsDialog
           open={tokenDialogOpen}
-          onClose={() => { setTokenDialogOpen(false); setTokenDialogData(null); }}
+          onClose={() => setTokenDialogOpen(false)}
           specName={spec.specName}
           data={tokenDialogData}
           loading={tokenDialogLoading}
@@ -381,7 +424,7 @@ export function SpecDetailPage() {
       {spec?.specName && validationDialogOpen && (
         <ValidationDialog
           open={validationDialogOpen}
-          onClose={() => { setValidationDialogOpen(false); setValidationDialogData(null); }}
+          onClose={() => setValidationDialogOpen(false)}
           specName={spec.specName}
           data={validationDialogData}
           loading={validationDialogLoading}

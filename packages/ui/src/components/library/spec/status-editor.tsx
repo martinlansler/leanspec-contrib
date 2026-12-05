@@ -18,8 +18,6 @@ import type { SpecStatus } from '../../../types/specs';
 
 const STATUSES: SpecStatus[] = ['draft', 'planned', 'in-progress', 'complete', 'archived'];
 
-export { defaultStatusConfig };
-
 export interface StatusEditorProps {
   currentStatus: SpecStatus;
   onStatusChange: (newStatus: SpecStatus) => Promise<void> | void;

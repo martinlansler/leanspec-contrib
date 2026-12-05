@@ -1,28 +1,36 @@
 "use client";
 
 import type { MotionProps } from "motion/react";
-import type { CSSProperties, ElementType, JSX } from "react";
+import type { ComponentType, CSSProperties, ElementType, ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 import { motion } from "motion/react";
-import { memo, useMemo } from "react";
+import { createElement, memo, useMemo } from "react";
 
 type MotionHTMLProps = MotionProps & Record<string, unknown>;
 
-// Cache motion components at module level to avoid creating during render
-const motionComponentCache = new Map<
-  keyof JSX.IntrinsicElements,
-  React.ComponentType<MotionHTMLProps>
->();
+// Cache motion components at module level so each element type maps to one
+// stable component identity across renders (supports tags and components).
+const motionComponentCache = new Map<ElementType, ComponentType<MotionHTMLProps>>();
 
-const getMotionComponent = (element: keyof JSX.IntrinsicElements) => {
+const getMotionComponent = (element: ElementType) => {
   let component = motionComponentCache.get(element);
   if (!component) {
-    component = motion.create(element);
+    component = motion.create(
+      element as Parameters<typeof motion.create>[0]
+    ) as ComponentType<MotionHTMLProps>;
     motionComponentCache.set(element, component);
   }
   return component;
 };
+
+/** Renders `as` through its cached motion component. */
+const MotionElement = ({
+  as,
+  children,
+  ...props
+}: MotionHTMLProps & { as: ElementType; children?: ReactNode }) =>
+  createElement(getMotionComponent(as), props, children);
 
 export interface TextShimmerProps {
   children: string;
@@ -39,17 +47,14 @@ const ShimmerComponent = ({
   duration = 2,
   spread = 2,
 }: TextShimmerProps) => {
-  const MotionComponent = getMotionComponent(
-    Component as keyof JSX.IntrinsicElements
-  );
-
   const dynamicSpread = useMemo(
     () => (children?.length ?? 0) * spread,
     [children, spread]
   );
 
   return (
-    <MotionComponent
+    <MotionElement
+      as={Component}
       animate={{ backgroundPosition: "0% center" }}
       className={cn(
         "relative inline-block bg-[length:250%_100%,auto] bg-clip-text text-transparent",
@@ -71,7 +76,7 @@ const ShimmerComponent = ({
       }}
     >
       {children}
-    </MotionComponent>
+    </MotionElement>
   );
 };
 

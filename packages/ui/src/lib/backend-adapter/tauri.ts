@@ -322,7 +322,7 @@ export class TauriBackendAdapter implements BackendAdapter {
     });
   }
 
-  async getRunnerModels(_runnerId: string, _projectPath?: string): Promise<{ models: string[] }> {
+  async getRunnerModels(): Promise<{ models: string[] }> {
     throw new Error('getRunnerModels is not implemented for the Tauri backend yet');
   }
 
@@ -465,15 +465,15 @@ export class TauriBackendAdapter implements BackendAdapter {
     return this.invoke<SpecSearchResponse>('desktop_search_specs', { projectId, query, filters });
   }
 
-  async detectGitSpecs(_repo: string, _branch?: string): Promise<GitDetectResult | null> {
+  async detectGitSpecs(): Promise<GitDetectResult | null> {
     throw new Error('Git integration is not available in the desktop app');
   }
 
-  async importGitRepo(_repo: string, _opts?: { branch?: string; specsPath?: string; name?: string }): Promise<GitImportResult> {
+  async importGitRepo(): Promise<GitImportResult> {
     throw new Error('Git integration is not available in the desktop app');
   }
 
-  async syncGitProject(_projectId: string): Promise<{ projectId: string; syncedSpecs: number }> {
+  async syncGitProject(): Promise<{ projectId: string; syncedSpecs: number }> {
     throw new Error('Git integration is not available in the desktop app');
   }
 }

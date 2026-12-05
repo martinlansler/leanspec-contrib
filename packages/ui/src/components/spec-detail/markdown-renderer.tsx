@@ -7,7 +7,7 @@ import rehypeHighlight from 'rehype-highlight';
 import rehypeKatex from 'rehype-katex';
 import 'katex/dist/katex.min.css';
 import { useMarkdownComponents } from '../shared/markdown';
-import type { ChecklistToggleHandler } from '../shared/markdown/markdown-components';
+import type { ChecklistToggleHandler } from '../shared/markdown/use-markdown-components';
 
 interface MarkdownRendererProps {
   content: string;
