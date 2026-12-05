@@ -392,12 +392,25 @@ impl SpecLoader {
             .collect();
         for i in needs_resolve {
             let partial = specs[i].frontmatter.parent.clone().unwrap();
-            // Find the first spec whose full path contains the partial string
-            if let Some(resolved) = full_paths
-                .iter()
-                .find(|p| p.contains(partial.as_str()) || partial.contains(p.as_str()))
-            {
-                specs[i].frontmatter.parent = Some(resolved.clone());
+            // A number means exactly that spec number; anything else may be a
+            // partial name. Resolve only when exactly one spec matches, so
+            // the result never depends on iteration order.
+            let candidates: Vec<&String> = if is_spec_number(&partial) {
+                let wanted = partial.parse::<u32>().ok();
+                specs
+                    .iter()
+                    .filter(|s| s.number().is_some() && s.number() == wanted)
+                    .map(|s| &s.path)
+                    .collect()
+            } else {
+                full_paths
+                    .iter()
+                    .filter(|p| p.contains(partial.as_str()) || partial.contains(p.as_str()))
+                    .collect()
+            };
+            if let [only] = candidates.as_slice() {
+                let resolved = (*only).clone();
+                specs[i].frontmatter.parent = Some(resolved);
             }
         }
 
@@ -1039,6 +1052,62 @@ Content for {}.
             );
         }
         assert_eq!(spec_name(&loader.load("0188").unwrap().unwrap()), "188-bar");
+    }
+
+    fn create_child(dir: &Path, name: &str, parent: &str) {
+        let spec_dir = dir.join(name);
+        std::fs::create_dir_all(&spec_dir).unwrap();
+        std::fs::write(
+            spec_dir.join("README.md"),
+            format!(
+                "---\nstatus: planned\ncreated: '2025-01-01'\nparent: '{parent}'\n---\n\n# Child\n"
+            ),
+        )
+        .unwrap();
+    }
+
+    fn parent_of(specs: &[SpecInfo], name: &str) -> Option<String> {
+        specs
+            .iter()
+            .find(|s| s.path == name)
+            .and_then(|s| s.frontmatter.parent.clone())
+    }
+
+    #[test]
+    fn parent_number_resolves_exactly_or_not_at_all() {
+        let temp_dir = TempDir::new().unwrap();
+        let specs_dir = temp_dir.path().join("specs");
+        std::fs::create_dir_all(&specs_dir).unwrap();
+        create_test_spec(&specs_dir, "188-bar", "planned");
+        create_test_spec(&specs_dir, "020-foo", "planned");
+        create_child(&specs_dir, "001-no-such-parent", "18");
+        create_child(&specs_dir, "002-by-number", "20");
+        create_child(&specs_dir, "003-by-name", "foo");
+
+        let specs = SpecLoader::new(&specs_dir).load_all().unwrap();
+        // No spec is numbered 18: never fall back to 188-bar.
+        assert_eq!(
+            parent_of(&specs, "001-no-such-parent").as_deref(),
+            Some("18")
+        );
+        assert_eq!(
+            parent_of(&specs, "002-by-number").as_deref(),
+            Some("020-foo")
+        );
+        assert_eq!(parent_of(&specs, "003-by-name").as_deref(), Some("020-foo"));
+    }
+
+    #[test]
+    fn ambiguous_parent_name_is_left_as_written() {
+        let temp_dir = TempDir::new().unwrap();
+        let specs_dir = temp_dir.path().join("specs");
+        std::fs::create_dir_all(&specs_dir).unwrap();
+        create_test_spec(&specs_dir, "010-auth-api", "planned");
+        create_test_spec(&specs_dir, "011-auth-ui", "planned");
+        create_child(&specs_dir, "012-child", "auth");
+
+        let specs = SpecLoader::new(&specs_dir).load_all().unwrap();
+        assert_eq!(parent_of(&specs, "012-child").as_deref(), Some("auth"));
     }
 
     #[test]
