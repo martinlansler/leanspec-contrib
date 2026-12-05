@@ -172,11 +172,7 @@ fn test_update_assignee() {
     );
 }
 
-// Ignored: `rel` is currently a stub that returns an error pending its
-// migration to the adapter API (see commands/rel.rs). Re-enable once the
-// migration lands. Tracks the same gap as #267 follow-up work.
 #[test]
-#[ignore = "rel not yet migrated to adapter API"]
 fn test_link_specs_depends_on() {
     let ctx = TestContext::new();
     let cwd = ctx.path();
@@ -211,8 +207,8 @@ fn test_link_specs_dependency_chain() {
     create_spec(cwd, "frontend");
 
     // frontend → api → database
-    link_specs(cwd, "002-api", "001-database");
-    link_specs(cwd, "003-frontend", "002-api");
+    assert!(link_specs(cwd, "002-api", "001-database").success);
+    assert!(link_specs(cwd, "003-frontend", "002-api").success);
 
     let api_content = read_file(&cwd.join("specs").join("002-api").join("README.md"));
     let api_fm = parse_frontmatter(&api_content);
@@ -229,10 +225,7 @@ fn test_link_specs_dependency_chain() {
     }
 }
 
-// Ignored: depends on `rel add`, which is a stub pending adapter-API
-// migration. Re-enable once `rel` is migrated.
 #[test]
-#[ignore = "rel not yet migrated to adapter API"]
 fn test_batch_update_and_link_workflow() {
     let ctx = TestContext::new();
     let cwd = ctx.path();
