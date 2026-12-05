@@ -60,7 +60,7 @@ fn test_check_counts_archived_specs() {
     let cwd = ctx.path();
     init_project(cwd, true);
     write_spec(cwd, "018-foo", "planned");
-    write_spec(cwd, "archived/018-bar", "archived");
+    write_spec(cwd, "018-bar", "archived");
 
     let result = exec_cli(&["check"], cwd);
     assert!(!result.success, "{}", result.stdout);
@@ -89,6 +89,22 @@ fn test_check_json_reports_conflicts_and_fails() {
         json["conflicts"],
         serde_json::json!([{ "number": 3, "specs": ["003-bar", "003-foo"] }])
     );
+    assert_eq!(json["gaps"], serde_json::json!([2]));
+    assert_eq!(json["has_issues"], true);
+}
+
+#[test]
+fn test_check_json_with_only_gaps_succeeds() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+    init_project(cwd, true);
+    write_spec(cwd, "001-example-feature", "planned");
+    write_spec(cwd, "003-foo", "planned");
+
+    let result = exec_cli(&["-o", "json", "check"], cwd);
+    assert!(result.success, "{}\n{}", result.stdout, result.stderr);
+    let json: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(json["conflicts"], serde_json::json!([]));
     assert_eq!(json["gaps"], serde_json::json!([2]));
     assert_eq!(json["has_issues"], true);
 }

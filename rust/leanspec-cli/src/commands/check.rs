@@ -167,8 +167,7 @@ fn conflicts_result(conflicts: &[(u32, Vec<String>)]) -> Result<(), Box<dyn Erro
     }
 }
 
-/// Number prefix of a spec id's last path segment (`018-foo` → 18).
+/// Number prefix of a spec id (`018-foo` → 18), as `SpecInfo::number` reads it.
 fn extract_spec_number(id: &str) -> Option<u32> {
-    let name = id.rsplit('/').next().unwrap_or(id);
-    name.split('-').next().and_then(|s| s.parse().ok())
+    id.split('-').next().and_then(|s| s.parse().ok())
 }
