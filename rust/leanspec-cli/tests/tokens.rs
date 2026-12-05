@@ -221,3 +221,125 @@ fn test_tokens_ambiguous_number_is_reported() {
         result.stderr
     );
 }
+
+/// Append about `tokens` tokens of body text to a spec's README. The filler
+/// is about one token per word, so `tokens / 5` five-word phrases.
+fn grow_spec(cwd: &std::path::Path, id: &str, tokens: usize) {
+    let path = cwd.join("specs").join(id).join("README.md");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(&"lorem ipsum dolor sit amet ".repeat(tokens / 5));
+    std::fs::write(&path, text).unwrap();
+}
+
+#[test]
+fn test_tokens_all_specs_names_the_specs_to_split() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    create_spec(cwd, "small");
+    create_spec(cwd, "medium");
+    create_spec(cwd, "big");
+    create_spec(cwd, "old-big");
+    grow_spec(cwd, "002-medium", 4000);
+    grow_spec(cwd, "003-big", 6000);
+    grow_spec(cwd, "004-old-big", 6000);
+    assert!(archive_spec(cwd, "004-old-big").success);
+
+    let result = exec_cli(&["tokens"], cwd);
+    assert!(result.success, "{}", result.stderr);
+    let out = &result.stdout;
+    assert!(
+        out.contains("2 specs over the recommended size of 3500 tokens:"),
+        "{out}"
+    );
+    // Largest first, each with its status.
+    let big = out.find("003-big: ").expect(out);
+    let medium = out.find("002-medium: ").expect(out);
+    assert!(big < medium, "{out}");
+    assert!(
+        out[big..].lines().next().unwrap().contains("Must split"),
+        "{out}"
+    );
+    assert!(
+        out[medium..]
+            .lines()
+            .next()
+            .unwrap()
+            .contains("Consider splitting"),
+        "{out}"
+    );
+    assert!(!out.contains("001-small: "), "{out}");
+    // Archived specs count toward the total but get no advice.
+    assert!(!out.contains("004-old-big: "), "{out}");
+    assert!(
+        result.stdout.contains("tokens across 4 specs"),
+        "{}",
+        result.stdout
+    );
+    // The per-spec advice is not applied to the project total.
+    assert!(
+        !result.stdout.contains("This spec is too large"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[test]
+fn test_tokens_all_specs_large_total_of_small_specs_gives_no_advice() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    // Each spec is well under the limit, but together they pass it.
+    for name in ["a", "b", "c", "d"] {
+        create_spec(cwd, name);
+    }
+    for id in ["001-a", "002-b", "003-c", "004-d"] {
+        grow_spec(cwd, id, 1500);
+    }
+
+    let json = exec_cli(&["-o", "json", "tokens"], cwd);
+    let json: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    assert!(json["total"].as_u64().unwrap() > 5000, "{json}");
+    for spec in json["specs"].as_array().unwrap() {
+        assert!(spec["tokens"].as_u64().unwrap() < 3500, "{json}");
+    }
+
+    let result = exec_cli(&["tokens"], cwd);
+    assert!(result.success, "{}", result.stderr);
+    assert!(!result.stdout.contains("💡"), "{}", result.stdout);
+}
+
+#[test]
+fn test_tokens_empty_project_json_has_count() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+
+    let result = exec_cli(&["-o", "json", "tokens"], cwd);
+    assert!(result.success, "{}", result.stderr);
+    let json: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({ "total": 0, "count": 0, "specs": [] })
+    );
+}
+
+#[test]
+fn test_tokens_all_specs_single_spec_is_singular() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    create_spec(cwd, "only");
+
+    let result = exec_cli(&["tokens"], cwd);
+    assert!(result.success, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("tokens across 1 spec\n"),
+        "{}",
+        result.stdout
+    );
+}
