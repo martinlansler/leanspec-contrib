@@ -580,6 +580,26 @@ pub fn doc_to_spec_info(
     }
 }
 
+/// `true` when a link target refers to the spec `spec_id`: either the full id,
+/// or a bare number (as written by `--depends-on 006`) equal to the spec's
+/// numeric prefix.
+#[must_use]
+pub fn link_target_matches(target: &str, spec_id: &str) -> bool {
+    if target == spec_id {
+        return true;
+    }
+    fn number(s: &str) -> Option<u32> {
+        let digits = s.split('-').next()?;
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    }
+    target.bytes().all(|b| b.is_ascii_digit())
+        && number(target).is_some()
+        && number(target) == number(spec_id)
+}
+
 /// Verify umbrella completion for a [`SpecDoc`] against a list of sibling docs.
 ///
 /// HTTP handlers use this to enforce that all children are complete before
@@ -1248,6 +1268,20 @@ mod tests {
             "---\nstatus: {status}\ncreated: '2025-01-01'\n{priority_line}---\n\n# Test {name}\n\nBody.\n"
         );
         std::fs::write(spec_dir.join("README.md"), content).unwrap();
+    }
+
+    #[test]
+    fn link_target_matches_full_id_or_exact_bare_number() {
+        assert!(link_target_matches("006-base", "006-base"));
+        assert!(link_target_matches("006", "006-base"));
+        assert!(link_target_matches("6", "006-base"));
+        assert!(!link_target_matches("0060", "006-base"));
+        assert!(!link_target_matches("06-base", "006-base"));
+        assert!(!link_target_matches("006-other", "006-base"));
+        assert!(!link_target_matches("", "006-base"));
+        // A spec id without a number only matches by full id.
+        assert!(!link_target_matches("6", "base"));
+        assert!(link_target_matches("base", "base"));
     }
 
     #[test]
