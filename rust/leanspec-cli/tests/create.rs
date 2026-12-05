@@ -593,3 +593,70 @@ fn test_create_with_minimal_content() {
         "should contain minimal content"
     );
 }
+
+#[test]
+fn test_create_warns_about_links_to_missing_specs() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    create_spec(cwd, "base");
+
+    let result = exec_cli(
+        &[
+            "create",
+            "client",
+            "--parent",
+            "404",
+            "--depends-on",
+            "1",
+            "--depends-on",
+            "999",
+        ],
+        cwd,
+    );
+    // The spec is still created, links as written.
+    assert!(result.success, "{}", result.stderr);
+    let readme = read_file(&cwd.join("specs").join("002-client").join("README.md"));
+    assert!(readme.contains("999"), "{readme}");
+
+    assert!(
+        result.stderr.contains("parent '404' matches no spec"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("depends_on '999' matches no spec"),
+        "{}",
+        result.stderr
+    );
+    // A link that resolves gives no warning.
+    assert!(
+        !result.stderr.contains("depends_on '1'"),
+        "{}",
+        result.stderr
+    );
+}
+
+#[test]
+fn test_create_with_resolvable_links_prints_no_warning() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    create_spec(cwd, "base");
+
+    let result = exec_cli(
+        &[
+            "create",
+            "client",
+            "--parent",
+            "001-base",
+            "--depends-on",
+            "1",
+        ],
+        cwd,
+    );
+    assert!(result.success, "{}", result.stderr);
+    assert!(!result.stderr.contains('⚠'), "{}", result.stderr);
+}

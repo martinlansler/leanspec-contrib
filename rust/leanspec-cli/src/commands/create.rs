@@ -7,8 +7,8 @@
 
 use chrono::Utc;
 use colored::Colorize;
-use leanspec_core::adapters::markdown::MarkdownAdapter;
-use leanspec_core::adapters::{Adapter, AdapterRegistry};
+use leanspec_core::adapters::markdown::{link_target_matches, MarkdownAdapter};
+use leanspec_core::adapters::{Adapter, AdapterRegistry, ListFilter};
 use leanspec_core::model::{CreateRequest, FieldKind, FieldValue, ItemLink, SpecDoc, SpecSchema};
 use leanspec_core::{LeanSpecConfig, TemplateLoader};
 use serde_yaml::Value as YamlValue;
@@ -188,6 +188,15 @@ fn run_markdown(
     }
     fields.insert("content".into(), FieldValue::from(body));
 
+    // A link to a spec that doesn't exist is kept as written (unlike
+    // `rel`, which refuses it), but reported so a typo doesn't go unnoticed.
+    // An ambiguous bare number is refused by the adapter itself.
+    let existing = adapter.list(&ListFilter {
+        include_archived: true,
+        ..Default::default()
+    })?;
+    let link_warnings = unresolved_link_warnings(&links, &existing);
+
     let req = CreateRequest {
         slug: Some(slug),
         title: title.clone(),
@@ -198,7 +207,30 @@ fn run_markdown(
 
     let doc = adapter.create(&req)?;
     print_markdown_success(&doc, params, &title, &resolved_status, &tags_vec);
+    for warning in &link_warnings {
+        eprintln!("{} {}", "⚠".yellow(), warning.yellow());
+    }
     Ok(())
+}
+
+/// One warning per parent or depends_on link whose target matches no
+/// existing spec.
+fn unresolved_link_warnings(links: &[ItemLink], existing: &[SpecDoc]) -> Vec<String> {
+    links
+        .iter()
+        .filter(|l| l.link_type == MARKDOWN_PARENT_LINK || l.link_type == MARKDOWN_DEPENDS_ON_LINK)
+        .filter(|l| {
+            !existing
+                .iter()
+                .any(|d| link_target_matches(&l.target_id, &d.id))
+        })
+        .map(|l| {
+            format!(
+                "{} '{}' matches no spec; the link was kept as written",
+                l.link_type, l.target_id
+            )
+        })
+        .collect()
 }
 
 // ── remote (non-markdown) path ───────────────────────────────────────────────
