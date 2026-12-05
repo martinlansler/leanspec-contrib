@@ -1,30 +1,43 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback } from 'react';
 import type { SpecTokenResponse, SpecValidationResponse } from '../types/api';
 import { getBackend } from '../lib/backend-adapter';
+import { useKeyedFetch } from './useKeyedFetch';
 
 export function useSpecActionDialogs(projectId?: string) {
   const [activeSpecName, setActiveSpecName] = useState<string | null>(null);
 
   const [tokenDialogOpen, setTokenDialogOpen] = useState(false);
-  const [tokenDialogLoading, setTokenDialogLoading] = useState(false);
-  const [tokenDialogData, setTokenDialogData] = useState<SpecTokenResponse | null>(null);
-
   const [validationDialogOpen, setValidationDialogOpen] = useState(false);
-  const [validationDialogLoading, setValidationDialogLoading] = useState(false);
-  const [validationDialogData, setValidationDialogData] = useState<SpecValidationResponse | null>(null);
 
   const backend = getBackend();
+  const requestKey = projectId && activeSpecName
+    ? JSON.stringify([projectId, activeSpecName])
+    : null;
+
+  const fetchTokens = useCallback(
+    () => (projectId && activeSpecName
+      ? backend.getSpecTokens(projectId, activeSpecName)
+      : Promise.resolve(null)),
+    [activeSpecName, backend, projectId]
+  );
+  const fetchValidation = useCallback(
+    () => (projectId && activeSpecName
+      ? backend.getSpecValidation(projectId, activeSpecName)
+      : Promise.resolve(null)),
+    [activeSpecName, backend, projectId]
+  );
+
+  const { data: tokenDialogData, loading: tokenDialogLoading } =
+    useKeyedFetch<SpecTokenResponse | null>(tokenDialogOpen ? requestKey : null, fetchTokens);
+  const { data: validationDialogData, loading: validationDialogLoading } =
+    useKeyedFetch<SpecValidationResponse | null>(validationDialogOpen ? requestKey : null, fetchValidation);
 
   const closeTokenDialog = useCallback(() => {
     setTokenDialogOpen(false);
-    setTokenDialogLoading(false);
-    setTokenDialogData(null);
   }, []);
 
   const closeValidationDialog = useCallback(() => {
     setValidationDialogOpen(false);
-    setValidationDialogLoading(false);
-    setValidationDialogData(null);
   }, []);
 
   const handleTokenClick = useCallback((specName: string) => {
@@ -38,24 +51,6 @@ export function useSpecActionDialogs(projectId?: string) {
     setActiveSpecName(specName);
     setValidationDialogOpen(true);
   }, [projectId]);
-
-  useEffect(() => {
-    if (!tokenDialogOpen || !activeSpecName || !projectId) return;
-    setTokenDialogLoading(true);
-    backend.getSpecTokens(projectId, activeSpecName)
-      .then((data) => setTokenDialogData(data))
-      .catch(() => setTokenDialogData(null))
-      .finally(() => setTokenDialogLoading(false));
-  }, [activeSpecName, backend, projectId, tokenDialogOpen]);
-
-  useEffect(() => {
-    if (!validationDialogOpen || !activeSpecName || !projectId) return;
-    setValidationDialogLoading(true);
-    backend.getSpecValidation(projectId, activeSpecName)
-      .then((data) => setValidationDialogData(data))
-      .catch(() => setValidationDialogData(null))
-      .finally(() => setValidationDialogLoading(false));
-  }, [activeSpecName, backend, projectId, validationDialogOpen]);
 
   return {
     activeSpecName,

@@ -15,8 +15,6 @@ import { cn } from '@/lib/utils';
 import { statusConfig as defaultStatusConfig } from '@/lib/badge-config';
 import type { SpecStatus } from '@/types/specs';
 
-export { defaultStatusConfig };
-
 export interface StatusBadgeProps {
   /** The status to display */
   status: string;

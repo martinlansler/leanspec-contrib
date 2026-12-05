@@ -71,7 +71,9 @@ export const PromptInput = ({
   >([]);
 
   const filesRef = useRef(files);
-  filesRef.current = files;
+  useEffect(() => {
+    filesRef.current = files;
+  }, [files]);
 
   const openFileDialogLocal = useCallback(() => {
     inputRef.current?.click();
@@ -217,7 +219,7 @@ export const PromptInput = ({
         for (const f of filesRef.current) { if (f.url) URL.revokeObjectURL(f.url); }
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- cleanup only on unmount; filesRef always current
+    // cleanup only on unmount; filesRef always current
     [usingProvider]
   );
 

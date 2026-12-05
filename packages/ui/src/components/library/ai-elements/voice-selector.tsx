@@ -33,28 +33,8 @@ import {
   VenusIcon,
 } from "lucide-react";
 import type { ComponentProps, ReactNode } from "react";
-import { createContext, useContext, useMemo } from "react";
-
-interface VoiceSelectorContextValue {
-  value: string | undefined;
-  setValue: (value: string | undefined) => void;
-  open: boolean;
-  setOpen: (open: boolean) => void;
-}
-
-const VoiceSelectorContext = createContext<VoiceSelectorContextValue | null>(
-  null
-);
-
-export const useVoiceSelector = () => {
-  const context = useContext(VoiceSelectorContext);
-  if (!context) {
-    throw new Error(
-      "VoiceSelector components must be used within VoiceSelector"
-    );
-  }
-  return context;
-};
+import { useMemo } from "react";
+import { VoiceSelectorContext } from "./voice-selector-context";
 
 export type VoiceSelectorProps = ComponentProps<typeof Dialog> & {
   value?: string;

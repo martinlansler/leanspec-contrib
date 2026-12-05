@@ -1,21 +1,8 @@
-import { createContext, useContext, useState, useMemo } from 'react';
+import { useState, useMemo } from 'react';
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/library';
-
-/**
- * Context value for keyboard shortcuts help dialog state.
- */
-interface KeyboardShortcutsContextValue {
-  /** Whether the keyboard shortcuts help dialog is visible */
-  showHelp: boolean;
-  /** Toggle the keyboard shortcuts help dialog */
-  toggleHelp: () => void;
-}
-
-const KeyboardShortcutsContext = createContext<KeyboardShortcutsContextValue | undefined>(
-  undefined
-);
+import { KeyboardShortcutsContext } from './useKeyboardShortcuts';
 
 /**
  * Keyboard shortcuts help dialog component.
@@ -80,16 +67,4 @@ export function KeyboardShortcutsProvider({ children }: { children: ReactNode })
       {showHelp && <KeyboardShortcutsHelp onClose={() => setShowHelp(false)} />}
     </KeyboardShortcutsContext.Provider>
   );
-}
-
-/**
- * Hook to access keyboard shortcuts context.
- * Must be used within a KeyboardShortcutsProvider.
- */
-export function useKeyboardShortcuts() {
-  const context = useContext(KeyboardShortcutsContext);
-  if (context === undefined) {
-    throw new Error('useKeyboardShortcuts must be used within a KeyboardShortcutsProvider');
-  }
-  return context;
 }

@@ -1,35 +1,11 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import { useLocalStorage } from '@/library';
 import { useCurrentProject } from '../hooks/useProjectQuery';
 import { useProjectScopedStorage } from '../hooks/useProjectScopedStorage';
 import { useChatThreadMutations, useChatThreads, chatKeys } from '../hooks/useChatQuery';
-import type { ChatThread } from '../lib/chat-api';
 import { useModelsRegistry } from '../lib/use-models-registry';
 import { useQueryClient } from '@tanstack/react-query';
-
-interface ChatContextType {
-  isOpen: boolean;
-  sidebarWidth: number;
-  activeConversationId: string | null;
-  conversations: ChatThread[];
-  showHistory: boolean;
-
-  toggleSidebar: () => void;
-  setSidebarWidth: (width: number) => void;
-  selectConversation: (id: string | null) => void;
-  createConversation: () => Promise<void>;
-  deleteConversation: (id: string) => Promise<void>;
-  toggleHistory: () => void;
-  refreshConversations: () => Promise<void>;
-
-  // Legacy support
-  isChatOpen: boolean;
-  openChat: () => void;
-  closeChat: () => void;
-  toggleChat: () => void;
-}
-
-const ChatContext = createContext<ChatContextType | undefined>(undefined);
+import { ChatContext } from './useChat';
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { currentProject } = useCurrentProject();
@@ -106,12 +82,4 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       {children}
     </ChatContext.Provider>
   );
-}
-
-export function useChat() {
-  const context = useContext(ChatContext);
-  if (!context) {
-    throw new Error('useChat must be used within a ChatProvider');
-  }
-  return context;
 }

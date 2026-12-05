@@ -20,18 +20,20 @@ export {
 } from './avatar';
 
 // Badge
-export { Badge, badgeVariants, type BadgeProps } from './badge';
+export { Badge, type BadgeProps } from './badge';
+export { badgeVariants } from './badge-variants';
 
 // Button
-export { Button, buttonVariants, type ButtonProps } from './button';
+export { Button, type ButtonProps } from './button';
+export { buttonVariants } from './button-variants';
 
 // Button Group
 export {
   ButtonGroup,
   ButtonGroupSeparator,
   ButtonGroupText,
-  buttonGroupVariants,
 } from './button-group';
+export { buttonGroupVariants } from './button-group-variants';
 
 // Card
 export {

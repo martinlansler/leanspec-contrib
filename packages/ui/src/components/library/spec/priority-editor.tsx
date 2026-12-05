@@ -18,8 +18,6 @@ import type { SpecPriority } from '../../../types/specs';
 
 const PRIORITIES: SpecPriority[] = ['low', 'medium', 'high', 'critical'];
 
-export { defaultPriorityConfig };
-
 export interface PriorityEditorProps {
   currentPriority: SpecPriority;
   onPriorityChange: (newPriority: SpecPriority) => Promise<void> | void;

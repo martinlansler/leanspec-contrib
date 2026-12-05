@@ -14,14 +14,14 @@ import {
   Trash2,
   X
 } from 'lucide-react';
-import { Button, Card, CardContent, CardHeader, Input, Popover, PopoverContent, PopoverTrigger } from '@/library';
+import { Button, Card, CardContent, CardHeader, getColorFromString, Input, Popover, PopoverContent, PopoverTrigger } from '@/library';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
 
 import { CreateProjectDialog } from '../components/projects/create-project-dialog';
-import { ProjectAvatar, getColorForName } from '../components/shared/project-avatar';
+import { ProjectAvatar } from '../components/shared/project-avatar';
 import { ColorPicker } from '../components/shared/color-picker';
 import { PageHeader } from '../components/shared/page-header';
 import { ProjectsSkeleton } from '../components/shared/skeletons';
@@ -419,7 +419,7 @@ export function ProjectsPage() {
 
                 <div className="px-4 py-2 bg-muted/20 border-t flex items-center justify-between text-[10px] text-muted-foreground mt-auto">
                   <div className="flex items-center gap-1.5">
-                    <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: project.color || getColorForName(project.name || project.id) }} />
+                    <div className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: project.color || getColorFromString(project.name || project.id) }} />
                     {project.source === 'git' ? (
                       <span className="flex items-center gap-1">
                         <GitBranch className="h-3 w-3" />
