@@ -148,6 +148,12 @@ impl SpecWriter {
             frontmatter.parent = parent.filter(|value| !value.trim().is_empty());
         }
 
+        // Nothing changed (e.g. re-adding an existing relationship): leave
+        // the file, and its updated_at, untouched.
+        if frontmatter.same_content_as(&spec.frontmatter) {
+            return Ok(spec.frontmatter);
+        }
+
         // Update timestamp
         frontmatter.updated_at = Some(now);
 
@@ -263,6 +269,89 @@ Test content here.
         assert_eq!(frontmatter.priority, Some(SpecPriority::High));
         assert_eq!(frontmatter.tags, vec!["updated", "test"]);
         assert_eq!(frontmatter.assignee, Some("new-assignee".to_string()));
+    }
+
+    #[test]
+    fn update_without_changes_leaves_file_untouched() {
+        let temp_dir = TempDir::new().unwrap();
+        let specs_dir = temp_dir.path();
+        let spec_path = create_test_spec(specs_dir, "001-example-feature");
+        let original = fs::read_to_string(&spec_path).unwrap();
+        let writer = SpecWriter::new(specs_dir);
+
+        // Same values as already on disk: no write, no updated_at.
+        let fm = writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new()
+                    .with_status(SpecStatus::Planned)
+                    .with_priority(SpecPriority::Medium)
+                    .with_tags(vec!["test".into(), "example".into()]),
+            )
+            .unwrap();
+        assert!(fm.updated_at.is_none());
+        assert_eq!(fs::read_to_string(&spec_path).unwrap(), original);
+
+        // Adding a dependency is a change...
+        let fm = writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_depends_on(vec!["018-foo".into()]),
+            )
+            .unwrap();
+        let first_updated_at = fm.updated_at.expect("a real change sets updated_at");
+        let after_add = fs::read_to_string(&spec_path).unwrap();
+        assert!(after_add.contains("018-foo"), "{after_add}");
+
+        // ...re-adding the same dependency is not.
+        let fm = writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_depends_on(vec!["018-foo".into()]),
+            )
+            .unwrap();
+        assert_eq!(fm.updated_at, Some(first_updated_at));
+        assert_eq!(fs::read_to_string(&spec_path).unwrap(), after_add);
+    }
+
+    #[test]
+    fn real_status_change_still_records_transition_after_noop() {
+        let temp_dir = TempDir::new().unwrap();
+        let specs_dir = temp_dir.path();
+        create_test_spec(specs_dir, "001-example-feature");
+        let writer = SpecWriter::new(specs_dir);
+
+        // Same status: nothing recorded.
+        let fm = writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_status(SpecStatus::Planned),
+            )
+            .unwrap();
+        assert!(fm.transitions.is_empty());
+        assert!(fm.completed_at.is_none());
+
+        // Real change to complete: transition, completed_at and updated_at.
+        let fm = writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_status(SpecStatus::Complete),
+            )
+            .unwrap();
+        assert_eq!(fm.transitions.len(), 1);
+        assert_eq!(fm.transitions[0].status, SpecStatus::Complete);
+        assert!(fm.completed_at.is_some());
+        assert!(fm.updated_at.is_some());
+
+        // Re-sending complete is a no-op: no second transition.
+        let again = writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_status(SpecStatus::Complete),
+            )
+            .unwrap();
+        assert_eq!(again.transitions.len(), 1);
+        assert_eq!(again.updated_at, fm.updated_at);
     }
 
     #[test]
