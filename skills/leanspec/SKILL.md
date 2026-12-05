@@ -73,9 +73,11 @@ Capture intent as a new, durable artifact.
    - **Requirements** — a checklist of independently verifiable items.
    - **Non-goals** — what's explicitly out of scope.
    - **Failure modes** — for each external read or write: fail open or
-     closed, timeout, retry, dead-letter, and what the user sees.
+     closed, timeout, retry, dead-letter, and what the user sees. Write
+     "none" with the reason when there is no external read or write.
    - **Rollout** — deploy order, what happens to legacy data, and any
-     newly required fields.
+     newly required fields. Write "none" with the reason when nothing is
+     deployed or migrated.
    - **Acceptance criteria** — measurable definition of done (see Refine).
 3. Link relationships as they emerge. Use the adapter's declared link types
    (typically `parent` for hierarchy and `depends_on` for blockers — confirm
@@ -99,9 +101,10 @@ Make the spec implementation-ready before coding starts.
   drifts). Counts come from a named search (say which). Mark anything you
   could not verify `UNVERIFIED`, or leave it out. Say "new", never
   "existing", for things that don't exist yet.
-- **Platform constraints per decision.** For each decision, list the exact
-  permissions, condition/expression limits, quotas and region limits it
-  relies on, with a link to the doc.
+- **Platform constraints per decision.** For each decision that relies on
+  an external service or platform, list the exact permissions,
+  condition/expression limits, quotas and region limits it depends on, with
+  a link to the doc.
 - **Falsifiable acceptance criteria.** Each criterion names how it is
   measured (test, query, metric, command) and includes the negative case
   (what must *not* happen).
@@ -129,11 +132,12 @@ Execute against the refined spec.
 
 Close the loop against reality, not status.
 
-1. Run the project's quality gates (tests, typecheck, lint, build).
-2. **Close out against the merged code**, not the branch or your memory.
-   Re-read the acceptance criteria and tick each one only if you can point to
-   the commit, test, or file that proves it. Un-tick anything that was not
-   measured.
+1. Run the project's quality gates (tests, typecheck, lint, build) on the
+   branch.
+2. **After merge, close out against the merged code**, not the branch or
+   your memory. Re-read the acceptance criteria and tick each one only if
+   you can point to the commit, test, or file that proves it. Un-tick
+   anything that was not measured.
 3. Move leftovers to a named open spec (link it); never leave them as
    unticked items in a "done" spec.
 4. Transition the spec to its adapter-declared "done" state, and append a
@@ -141,12 +145,15 @@ Close the loop against reality, not status.
    metadata.
 5. If anything failed, stay in-progress, fix the cause, and re-run.
 
-**Tool honesty:**
+## Tool honesty
+
+These apply in every phase:
 
 - After any metadata write (`create`, `update`, `rel`), re-read the item
-  (`leanspec view <id>`) and confirm the change persisted.
-- Record dependencies by canonical id (e.g. `018-foo`, not `18` or a title),
-  and confirm them with `leanspec deps <id>`.
+  (`leanspec view <id>`) and confirm the change persisted, links included.
+- Link to items by the full id the adapter shows for them (from `view` or
+  `search`), not by a bare number or a title. `create` keeps a link target
+  exactly as typed.
 - If a tool or command is unavailable or errors, say so in the PR or spec
   instead of working around it silently.
 

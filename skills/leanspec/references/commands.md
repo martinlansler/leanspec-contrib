@@ -9,18 +9,19 @@ only on markdown projects, and a few are not migrated yet:
 - When passing values to any command, use the values the adapter's
   capabilities advertise.
 - Markdown-only commands (`rel`, `deps`, `validate`, `check`, `tokens`,
-  `split`, `compact`, `migrate`) error cleanly on any other adapter.
+  `templates`, `split`, `compact`, `migrate`) error cleanly on any other
+  adapter.
 - **Not migrated yet:** `children`, `timeline`, `gantt`, `open`, `analyze`,
-  `backfill` and `files` only print "not yet migrated to the adapter API".
-  Use `leanspec rel <parent>` to see a spec's children. If you need one of
-  the others, say it is unavailable rather than working around it silently.
+  `backfill` and `files` exit with an error ("not yet migrated to the
+  adapter API", or "requires a markdown adapter" on other adapters). Use
+  `leanspec rel <parent>` to see a spec's children. If you need one of the
+  others, say it is unavailable rather than working around it silently.
 
 Run `leanspec --help` or `leanspec <command> --help` for authoritative flag
 documentation.
 
-If `leanspec` is not on `PATH`, run it through npx with the package named
-explicitly: `npx -y -p @leanspec/cli leanspec <command>`. A plain
-`npx @leanspec/cli <command>` fails because the package has two binaries.
+If `leanspec` is not on `PATH`, run it through npx as described in
+[SKILL.md](../SKILL.md#start-every-session-with-capability-discovery).
 
 ## Session start — always
 
@@ -100,7 +101,9 @@ leanspec deps <id> --depth 5
 The legal link-type names come from `capabilities.link_types` — if the
 adapter doesn't declare `depends_on`, for instance, that command will error.
 `rel add` refuses a target that doesn't exist, a cycle, and a pair that would
-be both parent/child and dependency. Links are stored by canonical id.
+be both parent/child and dependency, and stores links by full spec id.
+`create --parent/--depends-on` keeps the target as typed, and warns when it
+matches no spec.
 
 ## Validation & project overview
 
@@ -113,7 +116,7 @@ leanspec validate --warnings-only
 leanspec stats
 leanspec stats --detailed
 leanspec board --group-by status
-leanspec board --group-by parent
+leanspec board --by-parent
 ```
 
 ## Utilities

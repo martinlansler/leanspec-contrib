@@ -116,5 +116,5 @@ adapter mechanics show through:
 - **Status transitions** — use the adapter's declared enum values.
 - **Linking** — use only the link types the adapter advertises.
 - **Markdown-only commands** — `rel`, `deps`, `validate`, `check`,
-  `tokens`, `split`, `compact` and `migrate` operate on local markdown files
-  and error cleanly on other adapters.
+  `tokens`, `templates`, `split`, `compact` and `migrate` operate on local
+  markdown files and error cleanly on other adapters.
