@@ -314,6 +314,53 @@ fn update_spec_with_invalid_enum_value_errors_and_leaves_file_untouched() {
 }
 
 #[test]
+fn validate_spec_accepts_single_select_enum_fields() {
+    let tmp = TempDir::new().unwrap();
+    let state = markdown_state(&tmp);
+
+    let resp = call_tool(
+        Arc::clone(&state),
+        "create_spec",
+        json!({
+            "title": "Example Feature",
+            "status": "planned",
+            "priority": "high"
+        }),
+    );
+    assert!(resp.error.is_none(), "{:?}", resp.error);
+    let id = structured(&resp)["id"].as_str().unwrap().to_string();
+
+    // One spec by id, then the whole project: both must be clean.
+    for args in [json!({ "id": id }), json!({})] {
+        let resp = call_tool(Arc::clone(&state), "validate_spec", args);
+        assert!(resp.error.is_none(), "{:?}", resp.error);
+        let report = structured(&resp);
+        assert_eq!(report["valid"], true, "{report}");
+        assert_eq!(report["total_errors"], 0, "{report}");
+    }
+}
+
+#[test]
+fn validate_spec_accepts_free_form_assignee() {
+    let tmp = TempDir::new().unwrap();
+    let state = markdown_state(&tmp);
+    let dir = tmp.path().join("specs").join("001-example-feature");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("README.md"),
+        "---\nstatus: planned\ncreated: '2026-01-01'\nassignee: someone\n---\n\n# Example Feature\n",
+    )
+    .unwrap();
+
+    let resp = call_tool(Arc::clone(&state), "validate_spec", json!({}));
+    assert!(resp.error.is_none(), "{:?}", resp.error);
+    let report = structured(&resp);
+    assert_eq!(report["checked"], 1, "{report}");
+    // assignee allows custom values, so a free-form name is valid.
+    assert_eq!(report["valid"], true, "{report}");
+}
+
+#[test]
 fn validate_spec_on_non_markdown_adapter_is_refused() {
     let tmp = TempDir::new().unwrap();
     let specs_dir = tmp.path().join("specs");
