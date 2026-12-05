@@ -335,6 +335,7 @@ fn validate_spec_accepts_single_select_enum_fields() {
         let resp = call_tool(Arc::clone(&state), "validate_spec", args);
         assert!(resp.error.is_none(), "{:?}", resp.error);
         let report = structured(&resp);
+        assert_eq!(report["checked"], 1, "{report}");
         assert_eq!(report["valid"], true, "{report}");
         assert_eq!(report["total_errors"], 0, "{report}");
     }
