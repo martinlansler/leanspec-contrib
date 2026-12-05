@@ -167,3 +167,28 @@ fn test_regression_special_characters_in_name() {
 // □ Setup, action, and assertion are clearly commented
 // □ Test is added to the appropriate E2E test file
 // □ PR description references the regression test
+
+/// The binary is `leanspec`, but `--version`, `--help` and the hints it
+/// prints named the deprecated `lean-spec` command.
+#[test]
+fn test_regression_cli_reports_its_name_as_leanspec() {
+    let tmp = tempfile::TempDir::new().unwrap();
+
+    let version = exec_cli(&["--version"], tmp.path());
+    assert!(version.success, "{}", version.stderr);
+    assert!(
+        version.stdout.starts_with("leanspec "),
+        "--version: {}",
+        version.stdout
+    );
+
+    let help = exec_cli(&["--help"], tmp.path());
+    assert!(help.stdout.contains("Usage: leanspec"), "{}", help.stdout);
+
+    let hint = exec_cli(&["templates"], tmp.path());
+    assert!(
+        hint.stdout.contains("Run: leanspec init"),
+        "{}",
+        hint.stdout
+    );
+}

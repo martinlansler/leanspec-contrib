@@ -17,6 +17,10 @@ them to go through the `Adapter` trait is a follow-up. In the meantime:
 Run `leanspec --help` or `leanspec <command> --help` for authoritative flag
 documentation.
 
+If `leanspec` is not on `PATH`, run it through npx with the package named
+explicitly: `npx -y -p @leanspec/cli leanspec <command>`. A plain
+`npx @leanspec/cli <command>` fails because the package has two binaries.
+
 ## Session start — always
 
 ```bash

@@ -10,7 +10,7 @@ pub(crate) enum CrystallizeOutput {
 }
 
 #[derive(Parser)]
-#[command(name = "lean-spec")]
+#[command(name = "leanspec")]
 #[command(
     author,
     version,
