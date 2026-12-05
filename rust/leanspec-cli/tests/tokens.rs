@@ -222,11 +222,12 @@ fn test_tokens_ambiguous_number_is_reported() {
     );
 }
 
-/// Append `words` words of body text to a spec's README.
-fn grow_spec(cwd: &std::path::Path, id: &str, words: usize) {
+/// Append about `tokens` tokens of body text to a spec's README. The filler
+/// is about one token per word, so `tokens / 5` five-word phrases.
+fn grow_spec(cwd: &std::path::Path, id: &str, tokens: usize) {
     let path = cwd.join("specs").join(id).join("README.md");
     let mut text = std::fs::read_to_string(&path).unwrap();
-    text.push_str(&"lorem ipsum dolor sit amet ".repeat(words / 5));
+    text.push_str(&"lorem ipsum dolor sit amet ".repeat(tokens / 5));
     std::fs::write(&path, text).unwrap();
 }
 
@@ -237,20 +238,42 @@ fn test_tokens_all_specs_names_the_specs_to_split() {
 
     init_project(cwd, true);
     create_spec(cwd, "small");
+    create_spec(cwd, "medium");
     create_spec(cwd, "big");
-    grow_spec(cwd, "002-big", 6000);
+    create_spec(cwd, "old-big");
+    grow_spec(cwd, "002-medium", 4000);
+    grow_spec(cwd, "003-big", 6000);
+    grow_spec(cwd, "004-old-big", 6000);
+    assert!(archive_spec(cwd, "004-old-big").success);
 
     let result = exec_cli(&["tokens"], cwd);
     assert!(result.success, "{}", result.stderr);
+    let out = &result.stdout;
     assert!(
-        result.stdout.contains("1 spec over the recommended size"),
-        "{}",
-        result.stdout
+        out.contains("2 specs over the recommended size of 3500 tokens:"),
+        "{out}"
     );
-    assert!(result.stdout.contains("002-big: "), "{}", result.stdout);
-    assert!(!result.stdout.contains("001-small: "), "{}", result.stdout);
+    // Largest first, each with its status.
+    let big = out.find("003-big: ").expect(out);
+    let medium = out.find("002-medium: ").expect(out);
+    assert!(big < medium, "{out}");
     assert!(
-        result.stdout.contains("tokens across 2 specs"),
+        out[big..].lines().next().unwrap().contains("Must split"),
+        "{out}"
+    );
+    assert!(
+        out[medium..]
+            .lines()
+            .next()
+            .unwrap()
+            .contains("Consider splitting"),
+        "{out}"
+    );
+    assert!(!out.contains("001-small: "), "{out}");
+    // Archived specs count toward the total but get no advice.
+    assert!(!out.contains("004-old-big: "), "{out}");
+    assert!(
+        result.stdout.contains("tokens across 4 specs"),
         "{}",
         result.stdout
     );
@@ -274,6 +297,13 @@ fn test_tokens_all_specs_large_total_of_small_specs_gives_no_advice() {
     }
     for id in ["001-a", "002-b", "003-c", "004-d"] {
         grow_spec(cwd, id, 1500);
+    }
+
+    let json = exec_cli(&["-o", "json", "tokens"], cwd);
+    let json: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+    assert!(json["total"].as_u64().unwrap() > 5000, "{json}");
+    for spec in json["specs"].as_array().unwrap() {
+        assert!(spec["tokens"].as_u64().unwrap() < 3500, "{json}");
     }
 
     let result = exec_cli(&["tokens"], cwd);
