@@ -599,3 +599,32 @@ fn get_dependencies_ignores_bare_number_shared_by_two_specs() {
     assert_eq!(deps("006-a"), json!(["008-uses-full-id"]));
     assert_eq!(deps("006-b"), json!([]));
 }
+
+fn archive_raw_spec(tmp: &TempDir, id: &str) {
+    let path = tmp.path().join("specs").join(id).join("README.md");
+    let text = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, text.replace("status: planned", "status: archived")).unwrap();
+}
+
+#[test]
+fn get_dependencies_counts_archived_specs() {
+    let tmp = TempDir::new().unwrap();
+    write_raw_spec(&tmp, "006-base", &[]);
+    write_raw_spec(&tmp, "007-archived-user", &["006-base"]);
+    archive_raw_spec(&tmp, "007-archived-user");
+    write_raw_spec(&tmp, "009-target", &[]);
+    write_raw_spec(&tmp, "009-old", &[]);
+    archive_raw_spec(&tmp, "009-old");
+    write_raw_spec(&tmp, "010-uses-shared-number", &["009"]);
+    let state = markdown_state(&tmp);
+
+    let deps = |id: &str| {
+        let resp = call_tool(state.clone(), "get_dependencies", json!({ "id": id }));
+        structured(&resp)["dependents"].clone()
+    };
+    // An archived spec that depends on 006 is still a dependent.
+    assert_eq!(deps("006-base"), json!(["007-archived-user"]));
+    // 009 is shared with an archived spec, so the bare number is ambiguous
+    // and points at neither, as in `leanspec deps`.
+    assert_eq!(deps("009-target"), json!([]));
+}

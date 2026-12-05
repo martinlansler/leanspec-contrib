@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use leanspec_core::adapters::markdown::link_target_matches;
+use leanspec_core::adapters::markdown::resolve_link_target;
 use leanspec_core::adapters::ListFilter;
 use leanspec_core::model::{semantic, FieldValue, SpecDoc};
 use serde_json::{json, Value};
@@ -211,20 +211,17 @@ pub fn get_dependencies(state: Arc<ServerState>, args: Value) -> Result<Value, M
         }
     }
 
-    // Reverse-lookup: which other specs depend on this one? Compare against
-    // the resolved id (the caller may have passed just the number), and
-    // accept links stored as a bare number unless that number is shared by
-    // several specs (then the link resolves to none of them).
-    let all = adapter.list(&ListFilter::default())?;
-    let points_here = |target: &str| {
-        target == doc.id
-            || (link_target_matches(target, &doc.id)
-                && all
-                    .iter()
-                    .filter(|o| link_target_matches(target, &o.id))
-                    .count()
-                    == 1)
-    };
+    // Reverse-lookup: which other specs depend on this one? Archived specs
+    // count too, as in `leanspec deps`: they still hold links, and a bare
+    // number they share with this spec makes that number ambiguous. A link
+    // points here when it resolves to this spec: by full id, or by a bare
+    // number only this spec carries.
+    let all = adapter.list(&ListFilter {
+        include_archived: true,
+        ..Default::default()
+    })?;
+    let points_here =
+        |target: &str| resolve_link_target(target, &all).is_some_and(|d| d.id == doc.id);
     let dependents: Vec<&str> = all
         .iter()
         .filter(|d| {
