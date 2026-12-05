@@ -36,9 +36,11 @@ LeanSpec is a spec coding framework that works with whatever spec workflow you a
 npm install -g @leanspec/cli && leanspec init
 
 # Or try with a tutorial project
-npx -p @leanspec/cli leanspec init --example dark-theme
+npx -y -p @leanspec/cli leanspec init --example dark-theme
 cd dark-theme && npm install && npm start
 ```
+
+To run the CLI without installing it, always use `npx -y -p @leanspec/cli leanspec <command>`. The package ships two commands (`leanspec` and the deprecated `lean-spec`), so a plain `npx @leanspec/cli <command>` cannot tell which one to run.
 
 **Configure your spec backend:**
 

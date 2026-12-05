@@ -68,7 +68,7 @@ fn detect(repo: &str, branch: Option<&str>, output_format: &str) -> Result<(), B
             println!();
             println!(
                 "To import: {}",
-                format!("lean-spec git import {}", repo).cyan()
+                format!("leanspec git import {}", repo).cyan()
             );
         }
         None => {

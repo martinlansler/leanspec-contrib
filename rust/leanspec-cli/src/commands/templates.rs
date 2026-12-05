@@ -43,7 +43,7 @@ pub fn run(
 fn list_templates(templates_dir: &Path, output_format: &str) -> Result<(), Box<dyn Error>> {
     if !templates_dir.exists() {
         println!("{}", "No templates directory found.".yellow());
-        println!("Run: {}", "lean-spec init".cyan());
+        println!("Run: {}", "leanspec init".cyan());
         return Ok(());
     }
 
@@ -102,7 +102,7 @@ fn list_templates(templates_dir: &Path, output_format: &str) -> Result<(), Box<d
     println!();
     println!(
         "Use templates with: {}",
-        "lean-spec create <name> --template=<template-name>".dimmed()
+        "leanspec create <name> --template=<template-name>".dimmed()
     );
     println!();
 
@@ -187,7 +187,7 @@ _Additional context, decisions, and learnings._
     println!("  Edit: {}", template_file.display().to_string().dimmed());
     println!(
         "  Use with: {}",
-        format!("lean-spec create <spec-name> --template={}", name).dimmed()
+        format!("leanspec create <spec-name> --template={}", name).dimmed()
     );
 
     Ok(())

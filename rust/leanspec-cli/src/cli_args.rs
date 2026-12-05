@@ -10,7 +10,7 @@ pub(crate) enum CrystallizeOutput {
 }
 
 #[derive(Parser)]
-#[command(name = "lean-spec")]
+#[command(name = "leanspec")]
 #[command(
     author,
     version,
@@ -248,9 +248,9 @@ pub(crate) enum Commands {
     /// Never use both for the same spec pair.
     ///
     /// Examples:
-    ///   lean-spec rel add 257 --parent 250
-    ///   lean-spec rel add 257 --depends-on 254
-    ///   lean-spec rel rm 257 --depends-on 254
+    ///   leanspec rel add 257 --parent 250
+    ///   leanspec rel add 257 --depends-on 254
+    ///   leanspec rel rm 257 --depends-on 254
     Rel {
         /// Arguments: <spec> or <action> <spec>
         #[arg(required = true, num_args = 1..=2)]

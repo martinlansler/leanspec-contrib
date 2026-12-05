@@ -378,7 +378,7 @@ fn find_project_root(specs_dir: &str) -> Result<PathBuf, Box<dyn Error>> {
         }
         current = path.parent();
     }
-    Err("Could not find .lean-spec directory. Run 'lean-spec init' first.".into())
+    Err("Could not find .lean-spec directory. Run 'leanspec init' first.".into())
 }
 
 fn load_lean_spec_config(project_root: &Path) -> Result<LeanSpecConfig, Box<dyn Error>> {
