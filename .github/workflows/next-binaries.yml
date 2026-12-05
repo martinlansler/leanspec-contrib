@@ -1,0 +1,130 @@
+name: next binaries
+
+# Fork-only: builds the CLI and MCP server from `next` and publishes
+# npx-ready packages as GitHub releases, so agents can run the fork's build:
+#   npx -y -p https://github.com/<repo>/releases/latest/download/leanspec-cli.tgz leanspec <cmd>
+# Each build is a fixed `next-<sha>` release. The tip of `next` is marked
+# "latest", which switches `releases/latest/download/...` in one step.
+
+on:
+  push:
+    branches: [next]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: next-binaries
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'martinlansler/leanspec-contrib' && github.ref == 'refs/heads/next'
+    # 22.04 for an older glibc, so the binaries also run on older images.
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: rust
+
+      - name: Build
+        run: cargo build --release --locked --manifest-path rust/Cargo.toml -p leanspec-cli -p leanspec-mcp
+
+      - name: Pack npm tarballs with bundled binaries
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for pkg in cli mcp; do
+            bin=$([ "$pkg" = cli ] && echo leanspec || echo leanspec-mcp)
+            # Platform packages would win over the bundled binary.
+            jq -e '.optionalDependencies == null' "packages/$pkg/package.json" >/dev/null
+            mkdir -p "packages/$pkg/binaries/linux-x64"
+            cp "rust/target/release/$bin" "packages/$pkg/binaries/linux-x64/"
+            tgz=$(cd "packages/$pkg" && npm pack --json --pack-destination "$GITHUB_WORKSPACE/dist" | jq -r '.[0].filename')
+            mv "dist/$tgz" "dist/leanspec-$pkg.tgz"
+          done
+          (cd dist && sha256sum *.tgz > SHA256SUMS)
+
+      - name: Smoke test with npx
+        env:
+          LEANSPEC_DEBUG: '1'
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          cli="$GITHUB_WORKSPACE/dist/leanspec-cli.tgz"
+          mcp="$GITHUB_WORKSPACE/dist/leanspec-mcp.tgz"
+          # The wrappers must run the bundled binary, not one from npm.
+          out=$(npx -y -p "$cli" leanspec --version 2>&1)
+          echo "$out"
+          grep -q 'Found local binary:.*/binaries/linux-x64/leanspec$' <<<"$out"
+          npx -y -p "$cli" leanspec init --yes
+          npx -y -p "$cli" leanspec list
+          init='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'
+          out=$(echo "$init" | timeout 30 npx -y -p "$mcp" leanspec-mcp 2>&1 || true)
+          grep -q 'Found local binary:.*/binaries/linux-x64/leanspec-mcp$' <<<"$out"
+          grep -q '"serverInfo"' <<<"$out"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  # Separate job so build scripts never run with a write token.
+  publish:
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: dist
+          path: dist
+
+      # Releases made with GITHUB_TOKEN do not trigger other workflows, so
+      # the upstream publish.yml (on: release) is not started by this.
+      - name: Publish release
+        run: |
+          set -euo pipefail
+          tag="next-${GITHUB_SHA::7}"
+          tip=$(gh api "repos/$GH_REPO/commits/next" --jq .sha)
+          latest=$([ "$tip" = "$GITHUB_SHA" ] && echo true || echo false)
+
+          state=$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null || echo missing)
+          if [ "$state" = missing ]; then
+            notes="Built from next at ${GITHUB_SHA}. Linux x64 only.
+
+          npx -y -p https://github.com/${GH_REPO}/releases/download/${tag}/leanspec-cli.tgz leanspec <cmd>"
+            # Draft first: assets are complete before the release is visible.
+            gh release create "$tag" dist/* --draft --target "$GITHUB_SHA" \
+              --title "next @ ${GITHUB_SHA::7}" --notes "$notes"
+          elif [ "$state" = true ]; then
+            gh release upload "$tag" dist/* --clobber
+          fi
+          # A published release keeps its assets: re-runs only (re)mark latest,
+          # and only while this commit is still the tip of next.
+          gh release edit "$tag" --draft=false --latest="$latest"
+
+      - name: Keep the 20 newest builds
+        run: |
+          set -euo pipefail
+          gh release list --limit 200 --json tagName,createdAt,isLatest \
+            --jq '[.[] | select(.tagName | test("^next-[0-9a-f]{7}$")) | select(.isLatest | not)] | sort_by(.createdAt) | reverse | .[19:][] | .tagName' \
+            > old-tags
+          while read -r tag; do gh release delete "$tag" --yes --cleanup-tag; done < old-tags
