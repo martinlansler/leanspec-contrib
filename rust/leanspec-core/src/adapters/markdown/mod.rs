@@ -1047,13 +1047,13 @@ impl Adapter for MarkdownAdapter {
 
         if mutated || title_changed || content_changed {
             let effective_title = req.title.clone().unwrap_or_else(|| spec.title.clone());
+            // The stored body starts with the current `# Title`; drop it so the
+            // heading written below is the only one.
+            let current_body = strip_leading_title(&spec.content, &spec.title);
             let effective_body = match req.fields.get(field::CONTENT).and_then(|v| v.as_str()) {
                 Some(b) => strip_leading_title(b, &effective_title),
-                // The stored body starts with the current `# Title`; drop it so
-                // the heading written below is the only one.
-                None => strip_leading_title(&spec.content, &spec.title),
+                None => current_body.clone(),
             };
-            let current_body = strip_leading_title(&spec.content, &spec.title);
 
             // Write only when something really changed, and then record it.
             let unchanged = frontmatter.same_content_as(&spec.frontmatter)
@@ -1443,6 +1443,72 @@ mod tests {
         let headings: Vec<&str> = text.lines().filter(|l| l.starts_with("# ")).collect();
         assert_eq!(headings, vec!["# Renamed Feature"], "{text}");
         assert!(text.contains("Body."), "{text}");
+    }
+
+    #[test]
+    fn extended_field_edit_keeps_one_heading_and_bumps_updated_at() {
+        let tmp = TempDir::new().unwrap();
+        let specs = tmp.path().join("specs");
+        std::fs::create_dir_all(&specs).unwrap();
+        let dir = specs.join("001-example-feature");
+        std::fs::create_dir_all(&dir).unwrap();
+        let readme = dir.join("README.md");
+        // Blank lines between the frontmatter and the heading.
+        std::fs::write(
+            &readme,
+            "---\nstatus: planned\ncreated: '2025-01-01'\n---\n\n\n\n# Example Feature\n\nBody.\n",
+        )
+        .unwrap();
+        let adapter = MarkdownAdapter::new(&specs);
+
+        let mut fields = HashMap::new();
+        fields.insert(field::REVIEWER.into(), FieldValue::from("someone"));
+        adapter
+            .update(
+                "001-example-feature",
+                &UpdateRequest {
+                    fields,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let text = std::fs::read_to_string(&readme).unwrap();
+        let headings: Vec<&str> = text.lines().filter(|l| l.starts_with("# ")).collect();
+        assert_eq!(headings, vec!["# Example Feature"], "{text}");
+        assert!(text.contains("reviewer: someone"), "{text}");
+        assert!(text.contains("updated_at:"), "{text}");
+        assert!(text.contains("Body."), "{text}");
+    }
+
+    #[test]
+    fn body_without_heading_is_kept_on_rename() {
+        let tmp = TempDir::new().unwrap();
+        let specs = tmp.path().join("specs");
+        std::fs::create_dir_all(&specs).unwrap();
+        let dir = specs.join("001-example-feature");
+        std::fs::create_dir_all(&dir).unwrap();
+        let readme = dir.join("README.md");
+        std::fs::write(
+            &readme,
+            "---\nstatus: planned\ncreated: '2025-01-01'\n---\n\nFirst paragraph.\n",
+        )
+        .unwrap();
+        let adapter = MarkdownAdapter::new(&specs);
+
+        adapter
+            .update(
+                "001-example-feature",
+                &UpdateRequest {
+                    title: Some("Example Feature".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let text = std::fs::read_to_string(&readme).unwrap();
+        assert!(text.contains("# Example Feature"), "{text}");
+        assert!(text.contains("First paragraph."), "{text}");
     }
 
     #[test]

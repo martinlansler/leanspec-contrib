@@ -160,6 +160,7 @@ pub struct SpecFrontmatter {
 impl SpecFrontmatter {
     /// `true` when `self` and `other` differ only in `updated_at`, i.e. a
     /// write would change nothing but the timestamp.
+    #[must_use]
     pub fn same_content_as(&self, other: &SpecFrontmatter) -> bool {
         let mut a = self.clone();
         let mut b = other.clone();
@@ -167,9 +168,7 @@ impl SpecFrontmatter {
         b.updated_at = None;
         a == b
     }
-}
 
-impl SpecFrontmatter {
     /// Get the status emoji for display
     pub fn status_emoji(&self) -> &'static str {
         match self.status {

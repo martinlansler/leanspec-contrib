@@ -315,6 +315,46 @@ Test content here.
     }
 
     #[test]
+    fn real_status_change_still_records_transition_after_noop() {
+        let temp_dir = TempDir::new().unwrap();
+        let specs_dir = temp_dir.path();
+        create_test_spec(specs_dir, "001-example-feature");
+        let writer = SpecWriter::new(specs_dir);
+
+        // Same status: nothing recorded.
+        let fm = writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_status(SpecStatus::Planned),
+            )
+            .unwrap();
+        assert!(fm.transitions.is_empty());
+        assert!(fm.completed_at.is_none());
+
+        // Real change to complete: transition, completed_at and updated_at.
+        let fm = writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_status(SpecStatus::Complete),
+            )
+            .unwrap();
+        assert_eq!(fm.transitions.len(), 1);
+        assert_eq!(fm.transitions[0].status, SpecStatus::Complete);
+        assert!(fm.completed_at.is_some());
+        assert!(fm.updated_at.is_some());
+
+        // Re-sending complete is a no-op: no second transition.
+        let again = writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_status(SpecStatus::Complete),
+            )
+            .unwrap();
+        assert_eq!(again.transitions.len(), 1);
+        assert_eq!(again.updated_at, fm.updated_at);
+    }
+
+    #[test]
     fn test_update_preserves_content() {
         let temp_dir = TempDir::new().unwrap();
         let specs_dir = temp_dir.path();
