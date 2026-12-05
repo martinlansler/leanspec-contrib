@@ -654,7 +654,7 @@ fn get_dependencies_resolves_links_and_skips_self() {
 }
 
 #[test]
-fn validate_spec_reports_links_to_missing_or_ambiguous_specs() {
+fn validate_spec_warns_about_links_to_missing_or_ambiguous_specs() {
     let tmp = TempDir::new().unwrap();
     write_raw_spec(&tmp, "006-base", &[]);
     write_raw_spec(&tmp, "009-target", &[]);
@@ -662,13 +662,23 @@ fn validate_spec_reports_links_to_missing_or_ambiguous_specs() {
     archive_raw_spec(&tmp, "009-old");
     write_raw_spec(&tmp, "010-client", &["6", "404", "009"]);
     write_raw_spec(&tmp, "011-clean", &["006-base"]);
+    // A parent that doesn't exist.
+    write_raw_spec(&tmp, "012-orphan", &[]);
+    let orphan = tmp.path().join("specs/012-orphan/README.md");
+    let text = std::fs::read_to_string(&orphan).unwrap();
+    std::fs::write(&orphan, text.replacen("---\n", "---\nparent: '500'\n", 1)).unwrap();
+    // An archived spec with a broken link: not checked without an id.
+    write_raw_spec(&tmp, "013-old-client", &["404"]);
+    archive_raw_spec(&tmp, "013-old-client");
     let state = markdown_state(&tmp);
 
     let resp = call_tool(Arc::clone(&state), "validate_spec", json!({ "id": "010" }));
     let report = structured(&resp);
-    assert_eq!(report["valid"], false, "{report}");
+    // Link problems are warnings, as in `leanspec validate`.
+    assert_eq!(report["valid"], true, "{report}");
+    assert_eq!(report["results"][0]["errors"], json!([]), "{report}");
     assert_eq!(
-        report["results"][0]["errors"],
+        report["results"][0]["warnings"],
         json!([
             "depends_on '404' matches no spec",
             "depends_on '009' is ambiguous: matches 009-old, 009-target"
@@ -676,6 +686,35 @@ fn validate_spec_reports_links_to_missing_or_ambiguous_specs() {
         "{report}"
     );
 
-    let resp = call_tool(Arc::clone(&state), "validate_spec", json!({ "id": "011" }));
-    assert_eq!(structured(&resp)["valid"], true);
+    // The whole project: archived specs are not checked, but their numbers
+    // still make `009` ambiguous.
+    let resp = call_tool(Arc::clone(&state), "validate_spec", json!({}));
+    let report = structured(&resp);
+    let warned: Vec<(String, Value)> = report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| !r["warnings"].as_array().unwrap().is_empty())
+        .map(|r| (r["id"].as_str().unwrap().to_string(), r["warnings"].clone()))
+        .collect();
+    assert_eq!(
+        warned,
+        vec![
+            (
+                "010-client".to_string(),
+                json!([
+                    "depends_on '404' matches no spec",
+                    "depends_on '009' is ambiguous: matches 009-old, 009-target"
+                ])
+            ),
+            (
+                "012-orphan".to_string(),
+                json!(["parent '500' matches no spec"])
+            ),
+        ],
+        "{report}"
+    );
+    assert_eq!(report["checked"], 5, "{report}");
+    assert_eq!(report["total_warnings"], 3, "{report}");
+    assert_eq!(report["valid"], true, "{report}");
 }

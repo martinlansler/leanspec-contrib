@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use leanspec_core::adapters::markdown::{link_target_matches, resolve_link_target};
+use leanspec_core::adapters::markdown::{field, link_target_matches, resolve_link_target};
 use leanspec_core::adapters::ListFilter;
 use leanspec_core::model::{semantic, FieldValue, SpecDoc};
 use serde_json::{json, Value};
@@ -26,8 +26,9 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ToolDefinition {
             name: "validate_spec".into(),
             description: "Validate a markdown spec against its schema — required fields, \
-                          enum values, frontmatter shape — and check that its parent and \
-                          depends_on links point at an existing spec. Markdown-only."
+                          enum values, frontmatter shape (errors). A parent or depends_on \
+                          link that matches no spec, or a number several specs share, is a \
+                          warning. Markdown-only."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -94,20 +95,21 @@ pub fn validate_spec(state: Arc<ServerState>, args: Value) -> Result<Value, McpT
         .and_then(|v| v.as_str())
         .map(|s| s.to_string());
 
-    let docs: Vec<SpecDoc> = match target_id.as_ref() {
-        Some(id) => vec![adapter.get(id)?],
-        None => adapter.list(&ListFilter::default())?,
-    };
-
     // Links are resolved against every spec, archived included, as in
-    // `leanspec validate`.
+    // `leanspec validate`. Without an id, the non-archived specs are checked
+    // (the same rule as the adapter's default list), from one listing.
     let all = adapter.list(&ListFilter {
         include_archived: true,
         ..Default::default()
     })?;
+    let docs: Vec<SpecDoc> = match target_id.as_ref() {
+        Some(id) => vec![adapter.get(id)?],
+        None => all.iter().filter(|d| !is_archived(d)).cloned().collect(),
+    };
 
     let mut results: Vec<Value> = Vec::with_capacity(docs.len());
     let mut total_errors = 0usize;
+    let mut total_warnings = 0usize;
 
     for doc in &docs {
         let mut errors: Vec<String> = Vec::new();
@@ -124,14 +126,17 @@ pub fn validate_spec(state: Arc<ServerState>, args: Value) -> Result<Value, McpT
             }
         }
 
-        errors.extend(unresolved_links(doc, &all));
+        // Warnings, as in `leanspec validate`: they don't make a spec invalid.
+        let warnings = unresolved_links(doc, &all);
 
         total_errors += errors.len();
+        total_warnings += warnings.len();
         results.push(json!({
             "id": doc.id,
             "title": doc.title,
             "valid": errors.is_empty(),
             "errors": errors,
+            "warnings": warnings,
         }));
     }
 
@@ -139,11 +144,16 @@ pub fn validate_spec(state: Arc<ServerState>, args: Value) -> Result<Value, McpT
         "checked": results.len(),
         "valid": total_errors == 0,
         "total_errors": total_errors,
+        "total_warnings": total_warnings,
         "results": results,
     }))
 }
 
-/// One error per parent or depends_on link that resolves to no spec:
+fn is_archived(doc: &SpecDoc) -> bool {
+    matches!(doc.fields.get(field::STATUS), Some(FieldValue::String(s)) if s == "archived")
+}
+
+/// One warning per parent or depends_on link that resolves to no spec:
 /// missing, or a bare number shared by several specs.
 fn unresolved_links(doc: &SpecDoc, all: &[SpecDoc]) -> Vec<String> {
     doc.links
