@@ -623,6 +623,21 @@ pub fn link_target_matches(target: &str, spec_id: &str) -> bool {
         && number(target) == number(spec_id)
 }
 
+/// The spec a link target points to, among `docs`: the spec with exactly
+/// that id, or else the only spec whose number a bare-number target names.
+/// `None` when no spec matches, or when several specs share the number.
+#[must_use]
+pub fn resolve_link_target<'a>(target: &str, docs: &'a [SpecDoc]) -> Option<&'a SpecDoc> {
+    if let Some(doc) = docs.iter().find(|d| d.id == target) {
+        return Some(doc);
+    }
+    let mut matches = docs.iter().filter(|d| link_target_matches(target, &d.id));
+    match (matches.next(), matches.next()) {
+        (Some(only), None) => Some(only),
+        _ => None,
+    }
+}
+
 /// Verify umbrella completion for a [`SpecDoc`] against a list of sibling docs.
 ///
 /// HTTP handlers use this to enforce that all children are complete before
@@ -1383,6 +1398,30 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, AdapterError::InvalidField { .. }), "{err:?}");
         assert!(stored_links(&adapter, "001-example-feature", link::DEPENDS_ON).is_empty());
+    }
+
+    #[test]
+    fn resolve_link_target_by_id_or_unique_number() {
+        let doc = |id: &str| SpecDoc {
+            id: id.to_string(),
+            title: id.to_string(),
+            schema_id: String::new(),
+            fields: Default::default(),
+            links: Vec::new(),
+            created_at: None,
+            updated_at: None,
+            url: None,
+            raw: None,
+        };
+        let docs = vec![doc("018-foo"), doc("188-bar"), doc("020-a"), doc("020-b")];
+        let id = |t: &str| resolve_link_target(t, &docs).map(|d| d.id.as_str());
+        assert_eq!(id("018-foo"), Some("018-foo"));
+        assert_eq!(id("18"), Some("018-foo"));
+        assert_eq!(id("188"), Some("188-bar"));
+        assert_eq!(id("8"), None);
+        assert_eq!(id("20"), None, "shared number resolves to nothing");
+        assert_eq!(id("020-a"), Some("020-a"));
+        assert_eq!(id("foo"), None);
     }
 
     #[test]
