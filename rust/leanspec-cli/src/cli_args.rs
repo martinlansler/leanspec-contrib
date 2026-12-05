@@ -365,7 +365,7 @@ pub(crate) enum Commands {
         depth: usize,
 
         /// Show upstream dependencies only
-        #[arg(long)]
+        #[arg(long, conflicts_with = "downstream")]
         upstream: bool,
 
         /// Show downstream dependents only

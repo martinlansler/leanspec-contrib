@@ -6,13 +6,12 @@
 
 use crate::commands::shared::{field_str, require_markdown_project, resolve_adapter, status_emoji};
 use colored::Colorize;
+use leanspec_core::adapters::markdown::link::DEPENDS_ON;
 use leanspec_core::adapters::markdown::resolve_link_target;
 use leanspec_core::adapters::ListFilter;
 use leanspec_core::model::{semantic, SpecDoc, SpecSchema};
 use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
 use std::error::Error;
-
-const DEPENDS_ON: &str = "depends_on";
 
 pub fn run(
     specs_dir: &str,

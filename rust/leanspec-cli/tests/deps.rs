@@ -120,14 +120,28 @@ fn test_deps_direction_flags() {
     write_spec(cwd, "003-bar", "planned", &["002-foo"]);
 
     let up = exec_cli(&["deps", "2", "--upstream"], cwd);
-    assert!(up.stdout.contains("Upstream:"));
+    assert!(up.success, "{}", up.stderr);
+    assert!(up.stdout.contains("001-example-feature"), "{}", up.stdout);
     assert!(!up.stdout.contains("Downstream"));
     let json = deps_json(cwd, &["2", "--upstream"]);
+    assert_eq!(json_ids(&json["upstream"]), ["001-example-feature"]);
     assert_eq!(json_ids(&json["downstream"]), Vec::<String>::new());
 
     let down = exec_cli(&["deps", "2", "--downstream"], cwd);
-    assert!(down.stdout.contains("Downstream:"));
+    assert!(down.success, "{}", down.stderr);
+    assert!(down.stdout.contains("003-bar"), "{}", down.stdout);
     assert!(!down.stdout.contains("Upstream"));
+    let json = deps_json(cwd, &["2", "--downstream"]);
+    assert_eq!(json_ids(&json["upstream"]), Vec::<String>::new());
+    assert_eq!(json_ids(&json["downstream"]), ["003-bar"]);
+
+    let both = exec_cli(&["deps", "2", "--upstream", "--downstream"], cwd);
+    assert!(!both.success);
+    assert!(
+        both.stderr.contains("cannot be used with"),
+        "{}",
+        both.stderr
+    );
 }
 
 #[test]
@@ -150,4 +164,10 @@ fn test_deps_unknown_spec_fails() {
 
     let result = exec_cli(&["deps", "999"], cwd);
     assert!(!result.success);
+    assert!(
+        result.stderr.contains("not found") && result.stderr.contains("999"),
+        "{}",
+        result.stderr
+    );
+    assert!(!result.stderr.contains("not yet migrated"));
 }
