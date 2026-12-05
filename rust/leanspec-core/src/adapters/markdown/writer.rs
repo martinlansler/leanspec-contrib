@@ -158,7 +158,8 @@ impl SpecWriter {
         frontmatter.updated_at = Some(now);
 
         // Rebuild the spec content with updated frontmatter
-        let new_content = self.rebuild_spec_with_frontmatter(&spec.content, &frontmatter)?;
+        let new_content =
+            self.rebuild_spec_with_frontmatter(&spec.content, &spec.frontmatter, &frontmatter)?;
 
         // Atomic write to file
         self.atomic_write_file(&spec.file_path, &new_content)?;
@@ -170,6 +171,7 @@ impl SpecWriter {
     fn rebuild_spec_with_frontmatter(
         &self,
         original_content: &str,
+        previous: &SpecFrontmatter,
         frontmatter: &SpecFrontmatter,
     ) -> Result<String, WriteError> {
         // The original_content is just the body (without frontmatter)
@@ -181,7 +183,11 @@ impl SpecWriter {
 
         // Rebuild with exactly one blank line between frontmatter and body,
         // the layout `create` writes (CRLF files included).
-        let body = original_content.trim_start_matches(['\r', '\n']);
+        let body = sync_status_line(
+            original_content.trim_start_matches(['\r', '\n']),
+            previous,
+            frontmatter,
+        );
         Ok(format!("---\n{}---\n\n{}", yaml_str, body))
     }
 
@@ -196,6 +202,87 @@ impl SpecWriter {
 
         Ok(())
     }
+}
+
+/// Bring the `> **Status**: … · **Priority**: …` line that spec templates
+/// put under the title in line with the frontmatter. Only the first such
+/// line above the first `## ` section (outside code fences) is touched, a
+/// value is rewritten only when that field changed, and it keeps the style
+/// it was written in: raw (`planned`), label (`Planned`) or emoji and label.
+fn sync_status_line(body: &str, before: &SpecFrontmatter, after: &SpecFrontmatter) -> String {
+    const STATUS: &str = "**Status**:";
+    const PRIORITY: &str = "**Priority**:";
+
+    let status_changed = before.status != after.status;
+    let priority = after.priority.filter(|p| before.priority != Some(*p));
+    if !status_changed && priority.is_none() {
+        return body.to_string();
+    }
+
+    // Priorities have no emoji; an emoji-styled priority gets the label.
+    fn restyle(old: &str, raw: &str, label: &str, emoji: Option<&str>) -> String {
+        match old.chars().next() {
+            Some(c) if !c.is_ascii() => match emoji {
+                Some(e) => format!("{e} {label}"),
+                None => label.to_string(),
+            },
+            Some(c) if c.is_ascii_uppercase() => label.to_string(),
+            _ => raw.to_string(),
+        }
+    }
+
+    let mut out = String::with_capacity(body.len());
+    let mut in_fence = false;
+    let mut done = false;
+    for line in body.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_fence = !in_fence;
+        } else if !in_fence && line.starts_with("## ") {
+            done = true;
+        }
+        let rest = match line.strip_prefix("> ") {
+            Some(r) if !done && !in_fence && r.starts_with(STATUS) => r,
+            _ => {
+                out.push_str(line);
+                continue;
+            }
+        };
+        done = true;
+        let (text, eol) = match rest
+            .strip_suffix("\r\n")
+            .or_else(|| rest.strip_suffix('\n'))
+        {
+            Some(t) => (t, &rest[t.len()..]),
+            None => (rest, ""),
+        };
+        let segments: Vec<String> = text
+            .split(" · ")
+            .map(
+                |seg| match (seg.strip_prefix(STATUS), seg.strip_prefix(PRIORITY)) {
+                    (Some(old), _) if status_changed => {
+                        let value = restyle(
+                            old.trim(),
+                            &after.status.to_string(),
+                            after.status_label(),
+                            Some(after.status_emoji()),
+                        );
+                        format!("{STATUS} {value}")
+                    }
+                    (_, Some(old)) if priority.is_some() => {
+                        let raw = priority.map(|p| p.to_string()).unwrap_or_default();
+                        let label = format!("{}{}", raw[..1].to_uppercase(), &raw[1..]);
+                        format!("{PRIORITY} {}", restyle(old.trim(), &raw, &label, None))
+                    }
+                    _ => seg.to_string(),
+                },
+            )
+            .collect();
+        out.push_str("> ");
+        out.push_str(&segments.join(" · "));
+        out.push_str(eol);
+    }
+    out
 }
 
 #[cfg(test)]
@@ -376,6 +463,72 @@ Test content here.
         assert_eq!(body(&after), body(&before));
     }
 
+    fn write_with_status_line(dir: &Path, name: &str, line: &str) -> PathBuf {
+        let spec_dir = dir.join(name);
+        fs::create_dir_all(&spec_dir).unwrap();
+        let readme = spec_dir.join("README.md");
+        fs::write(
+            &readme,
+            format!(
+                "---\nstatus: planned\ncreated: 2025-01-01\npriority: low\n---\n\n# Example\n\n{line}\n\n## Overview\n\n> **Status**: keep me\n"
+            ),
+        )
+        .unwrap();
+        readme
+    }
+
+    #[test]
+    fn status_line_in_body_follows_status_and_priority() {
+        let temp_dir = TempDir::new().unwrap();
+        let readme = write_with_status_line(
+            temp_dir.path(),
+            "001-example-feature",
+            "> **Status**: planned · **Priority**: low · **Created**: 2025-01-01",
+        );
+        SpecWriter::new(temp_dir.path())
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new()
+                    .with_status(SpecStatus::InProgress)
+                    .with_priority(SpecPriority::High),
+            )
+            .unwrap();
+        let text = fs::read_to_string(&readme).unwrap();
+        assert!(
+            text.contains(
+                "> **Status**: in-progress · **Priority**: high · **Created**: 2025-01-01\n"
+            ),
+            "{text}"
+        );
+        // Only the first status line, above the first section, is touched.
+        assert!(text.contains("> **Status**: keep me"), "{text}");
+    }
+
+    #[test]
+    fn status_line_keeps_its_display_style() {
+        let temp_dir = TempDir::new().unwrap();
+        let readme = write_with_status_line(
+            temp_dir.path(),
+            "001-example-feature",
+            "> **Status**: 🗓️ Planned · **Priority**: Low · **Created**: 2025-01-01",
+        );
+        SpecWriter::new(temp_dir.path())
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new()
+                    .with_status(SpecStatus::Complete)
+                    .with_priority(SpecPriority::High),
+            )
+            .unwrap();
+        let text = fs::read_to_string(&readme).unwrap();
+        assert!(
+            text.contains(
+                "> **Status**: ✅ Complete · **Priority**: High · **Created**: 2025-01-01\n"
+            ),
+            "{text}"
+        );
+    }
+
     #[test]
     fn update_of_crlf_spec_keeps_a_single_blank_line() {
         let temp_dir = TempDir::new().unwrap();
@@ -398,6 +551,48 @@ Test content here.
         let after = fs::read_to_string(&readme).unwrap();
         assert!(after.contains("---\n\n# Example"), "{after:?}");
         assert!(!after.contains("---\n\n\r\n"), "{after:?}");
+    }
+
+    #[test]
+    fn status_line_ignores_fences_and_unchanged_fields() {
+        let temp_dir = TempDir::new().unwrap();
+        let spec_dir = temp_dir.path().join("001-example-feature");
+        fs::create_dir_all(&spec_dir).unwrap();
+        let readme = spec_dir.join("README.md");
+        fs::write(
+            &readme,
+            "---\r\nstatus: planned\r\ncreated: 2025-01-01\r\npriority: low\r\n---\r\n\r\n# Example\r\n\r\n```md\r\n## not a section\r\n> **Status**: in a fence\r\n```\r\n\r\n> **Status**: planned (blocked) · **Priority**: low\r\n",
+        )
+        .unwrap();
+        let writer = SpecWriter::new(temp_dir.path());
+
+        // A tag-only change leaves the line exactly as written.
+        writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_tags(vec!["x".into()]),
+            )
+            .unwrap();
+        let text = fs::read_to_string(&readme).unwrap();
+        assert!(
+            text.contains("> **Status**: planned (blocked) · **Priority**: low\r\n"),
+            "{text:?}"
+        );
+
+        // A priority change rewrites only the priority, keeps CRLF, and
+        // leaves the fenced example alone.
+        writer
+            .update_metadata(
+                "001-example-feature",
+                MetadataUpdate::new().with_priority(SpecPriority::High),
+            )
+            .unwrap();
+        let text = fs::read_to_string(&readme).unwrap();
+        assert!(
+            text.contains("> **Status**: planned (blocked) · **Priority**: high\r\n"),
+            "{text:?}"
+        );
+        assert!(text.contains("> **Status**: in a fence\r\n"), "{text:?}");
     }
 
     #[test]
