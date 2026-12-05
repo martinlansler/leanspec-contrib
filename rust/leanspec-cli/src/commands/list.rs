@@ -5,6 +5,7 @@
 //! and renders rows using schema-declared field values and colors. This is
 //! the canonical pattern for subsequent command migrations.
 
+use crate::commands::shared::{field_str, status_emoji};
 use colored::{ColoredString, Colorize};
 use leanspec_core::adapters::markdown::MarkdownAdapter;
 use leanspec_core::adapters::{Adapter, AdapterRegistry, ListFilter};
@@ -105,11 +106,6 @@ fn build_list_filter(params: &ListParams, schema: &SpecSchema) -> ListFilter {
     }
 }
 
-fn field_str<'a>(doc: &'a SpecDoc, schema: &SpecSchema, semantic_key: &str) -> Option<&'a str> {
-    let key = schema.key_for_semantic(semantic_key)?;
-    doc.fields.get(key)?.as_str()
-}
-
 fn field_strings<'a>(
     doc: &'a SpecDoc,
     schema: &SpecSchema,
@@ -132,25 +128,6 @@ fn dependency_ids(doc: &SpecDoc) -> Vec<&str> {
         .filter(|l| l.link_type == "depends_on")
         .map(|l| l.target_id.as_str())
         .collect()
-}
-
-/// Map a status enum value to a terminal emoji.
-///
-/// The schema's `EnumOption::icon` field holds UI icon names (lucide-react
-/// style), not terminal emojis, so this mapping is intentionally kept in CLI
-/// space and covers both markdown statuses and the GitHub adapter's
-/// open/closed.
-fn status_emoji(value: &str) -> &'static str {
-    match value {
-        "draft" => "📝",
-        "planned" => "📅",
-        "in-progress" => "⏳",
-        "complete" => "✅",
-        "archived" => "📦",
-        "open" => "🟢",
-        "closed" => "🔴",
-        _ => "•",
-    }
 }
 
 /// Color the given status value using the schema-declared `color` on its
