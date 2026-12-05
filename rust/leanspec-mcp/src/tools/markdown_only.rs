@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use leanspec_core::adapters::markdown::resolve_link_target;
+use leanspec_core::adapters::markdown::{link_target_matches, resolve_link_target};
 use leanspec_core::adapters::ListFilter;
 use leanspec_core::model::{semantic, FieldValue, SpecDoc};
 use serde_json::{json, Value};
@@ -26,7 +26,8 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ToolDefinition {
             name: "validate_spec".into(),
             description: "Validate a markdown spec against its schema — required fields, \
-                          enum values, frontmatter shape. Markdown-only."
+                          enum values, frontmatter shape — and check that its parent and \
+                          depends_on links point at an existing spec. Markdown-only."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -98,6 +99,13 @@ pub fn validate_spec(state: Arc<ServerState>, args: Value) -> Result<Value, McpT
         None => adapter.list(&ListFilter::default())?,
     };
 
+    // Links are resolved against every spec, archived included, as in
+    // `leanspec validate`.
+    let all = adapter.list(&ListFilter {
+        include_archived: true,
+        ..Default::default()
+    })?;
+
     let mut results: Vec<Value> = Vec::with_capacity(docs.len());
     let mut total_errors = 0usize;
 
@@ -116,6 +124,8 @@ pub fn validate_spec(state: Arc<ServerState>, args: Value) -> Result<Value, McpT
             }
         }
 
+        errors.extend(unresolved_links(doc, &all));
+
         total_errors += errors.len();
         results.push(json!({
             "id": doc.id,
@@ -131,6 +141,33 @@ pub fn validate_spec(state: Arc<ServerState>, args: Value) -> Result<Value, McpT
         "total_errors": total_errors,
         "results": results,
     }))
+}
+
+/// One error per parent or depends_on link that resolves to no spec:
+/// missing, or a bare number shared by several specs.
+fn unresolved_links(doc: &SpecDoc, all: &[SpecDoc]) -> Vec<String> {
+    doc.links
+        .iter()
+        .filter(|l| l.link_type == PARENT || l.link_type == DEPENDS_ON)
+        .filter(|l| resolve_link_target(&l.target_id, all).is_none())
+        .map(|l| {
+            let matches: Vec<&str> = all
+                .iter()
+                .filter(|d| link_target_matches(&l.target_id, &d.id))
+                .map(|d| d.id.as_str())
+                .collect();
+            if matches.is_empty() {
+                format!("{} '{}' matches no spec", l.link_type, l.target_id)
+            } else {
+                format!(
+                    "{} '{}' is ambiguous: matches {}",
+                    l.link_type,
+                    l.target_id,
+                    matches.join(", ")
+                )
+            }
+        })
+        .collect()
 }
 
 fn validate_value(

@@ -652,3 +652,30 @@ fn get_dependencies_resolves_links_and_skips_self() {
     // The self-link does not make the spec its own dependent.
     assert_eq!(out["dependents"], json!([]));
 }
+
+#[test]
+fn validate_spec_reports_links_to_missing_or_ambiguous_specs() {
+    let tmp = TempDir::new().unwrap();
+    write_raw_spec(&tmp, "006-base", &[]);
+    write_raw_spec(&tmp, "009-target", &[]);
+    write_raw_spec(&tmp, "009-old", &[]);
+    archive_raw_spec(&tmp, "009-old");
+    write_raw_spec(&tmp, "010-client", &["6", "404", "009"]);
+    write_raw_spec(&tmp, "011-clean", &["006-base"]);
+    let state = markdown_state(&tmp);
+
+    let resp = call_tool(Arc::clone(&state), "validate_spec", json!({ "id": "010" }));
+    let report = structured(&resp);
+    assert_eq!(report["valid"], false, "{report}");
+    assert_eq!(
+        report["results"][0]["errors"],
+        json!([
+            "depends_on '404' matches no spec",
+            "depends_on '009' is ambiguous: matches 009-old, 009-target"
+        ]),
+        "{report}"
+    );
+
+    let resp = call_tool(Arc::clone(&state), "validate_spec", json!({ "id": "011" }));
+    assert_eq!(structured(&resp)["valid"], true);
+}
