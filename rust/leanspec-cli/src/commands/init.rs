@@ -1080,6 +1080,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn scaffold_config_writes_draft_status_choice() {
+        for enabled in [true, false] {
+            let tmp = tempfile::TempDir::new().unwrap();
+            scaffold_config(tmp.path(), enabled).unwrap();
+            let text = fs::read_to_string(tmp.path().join("config.json")).unwrap();
+            let config: serde_json::Value = serde_json::from_str(&text).unwrap();
+            assert_eq!(
+                config,
+                serde_json::json!({
+                    "specsDir": "specs",
+                    "draftStatus": { "enabled": enabled }
+                })
+            );
+        }
+    }
+
+    #[test]
     fn parse_owner_repo_accepts_simple_pair() {
         assert_eq!(
             parse_owner_repo("acme/backend"),
