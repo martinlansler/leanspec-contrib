@@ -45,6 +45,16 @@ pub fn run(
     };
 
     let graph = Links::new(&all);
+    let parents_with_active_child: HashSet<&str> = all
+        .iter()
+        .filter(|d| {
+            !matches!(
+                field_str(d, &schema, semantic::STATUS),
+                Some("complete" | "archived")
+            )
+        })
+        .filter_map(|d| graph.parent.get(&d.id).map(String::as_str))
+        .collect();
     let fm_validator = FrontmatterValidator::new();
     let struct_validator = StructureValidator::new();
     let token_validator = TokenCountValidator::new();
@@ -61,7 +71,14 @@ pub fn run(
         result.merge(struct_validator.validate(&info));
         result.merge(token_validator.validate(&info));
 
-        validate_parent(doc, &all, &graph, &schema, &mut result);
+        validate_parent(
+            doc,
+            &all,
+            &graph,
+            &parents_with_active_child,
+            &schema,
+            &mut result,
+        );
         if check_deps {
             validate_dependencies(doc, &all, &graph, &mut result);
         }
@@ -140,25 +157,38 @@ impl Links {
         false
     }
 
-    fn has_dependency_cycle(&self, id: &str) -> bool {
-        let mut seen: HashSet<&str> = HashSet::new();
-        let mut stack: Vec<&str> = vec![id];
-        while let Some(current) = stack.pop() {
-            for next in self.depends_on.get(current).into_iter().flatten() {
-                if next == id {
-                    return true;
-                }
-                if seen.insert(next.as_str()) {
-                    stack.push(next);
-                }
+    /// Whether a dependency cycle can be reached from `id` (the cycle need
+    /// not pass through `id` itself), as the pre-migration check reported.
+    fn reaches_dependency_cycle(&self, id: &str) -> bool {
+        fn visit<'a>(
+            links: &'a Links,
+            id: &'a str,
+            on_path: &mut HashSet<&'a str>,
+            done: &mut HashSet<&'a str>,
+        ) -> bool {
+            if on_path.contains(id) {
+                return true;
             }
+            if !done.insert(id) {
+                return false;
+            }
+            on_path.insert(id);
+            let found = links
+                .depends_on
+                .get(id)
+                .into_iter()
+                .flatten()
+                .any(|next| visit(links, next, on_path, done));
+            on_path.remove(id);
+            found
         }
-        false
+        visit(self, id, &mut HashSet::new(), &mut HashSet::new())
     }
 }
 
-/// Why a link target resolved to no spec.
-fn unresolved_reason(target: &str, docs: &[SpecDoc]) -> String {
+/// Why a link target resolved to no spec; `missing` starts the message
+/// when no spec matches at all.
+fn unresolved_reason(target: &str, docs: &[SpecDoc], missing: &str) -> String {
     let matches: Vec<&str> = docs
         .iter()
         .filter(|d| link_target_matches(target, &d.id))
@@ -170,7 +200,7 @@ fn unresolved_reason(target: &str, docs: &[SpecDoc]) -> String {
             matches.join(", ")
         )
     } else {
-        format!("References non-existent spec: {target}")
+        format!("{missing}: {target}")
     }
 }
 
@@ -178,15 +208,14 @@ fn validate_parent(
     doc: &SpecDoc,
     all: &[SpecDoc],
     links: &Links,
+    parents_with_active_child: &HashSet<&str>,
     schema: &SpecSchema,
     result: &mut ValidationResult,
 ) {
     if let Some(link) = doc.links.iter().find(|l| l.link_type == PARENT) {
         match links.parent.get(&doc.id) {
             None => {
-                let reason = unresolved_reason(&link.target_id, all);
-                let reason =
-                    reason.replace("References non-existent spec", "Parent spec not found");
+                let reason = unresolved_reason(&link.target_id, all, "Parent spec not found");
                 result.add_warning("parent", reason);
             }
             Some(parent) if parent == &doc.id => {
@@ -199,22 +228,13 @@ fn validate_parent(
         }
     }
 
-    let status = |d: &SpecDoc| {
-        field_str(d, schema, semantic::STATUS)
-            .unwrap_or("")
-            .to_string()
-    };
-    if status(doc) == "complete" {
-        let has_active_child = all.iter().any(|child| {
-            links.parent.get(&child.id) == Some(&doc.id)
-                && !matches!(status(child).as_str(), "complete" | "archived")
-        });
-        if has_active_child {
-            result.add_warning(
-                "parent",
-                "Parent marked complete while child specs are still active",
-            );
-        }
+    if field_str(doc, schema, semantic::STATUS) == Some("complete")
+        && parents_with_active_child.contains(doc.id.as_str())
+    {
+        result.add_warning(
+            "parent",
+            "Parent marked complete while child specs are still active",
+        );
     }
 }
 
@@ -226,10 +246,13 @@ fn validate_dependencies(
 ) {
     for link in doc.links.iter().filter(|l| l.link_type == DEPENDS_ON) {
         if resolve_link_target(&link.target_id, all).is_none() {
-            result.add_warning("dependencies", unresolved_reason(&link.target_id, all));
+            result.add_warning(
+                "dependencies",
+                unresolved_reason(&link.target_id, all, "References non-existent spec"),
+            );
         }
     }
-    if links.has_dependency_cycle(&doc.id) {
+    if links.reaches_dependency_cycle(&doc.id) {
         result.add_error("dependencies", "Circular dependency detected");
     }
 }

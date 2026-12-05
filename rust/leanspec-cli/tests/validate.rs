@@ -90,9 +90,9 @@ fn test_validate_strict_mode() {
     create_spec(cwd, "test-spec");
 
     let result = exec_cli(&["validate", "--strict"], cwd);
-    // Strict mode treats warnings as errors
-    // For valid specs, should still pass
-    assert!(result.exit_code >= 0, "should complete without crashing");
+    // A freshly created spec has no warnings, so strict mode passes.
+    assert!(result.success, "{}\n{}", result.stdout, result.stderr);
+    assert!(result.stdout.contains("All 1 specs passed validation"));
 }
 
 #[test]
@@ -117,7 +117,12 @@ fn test_validate_empty_project() {
 
     // No specs created - should handle gracefully
     let result = validate_specs(cwd);
-    assert!(result.exit_code >= 0, "should handle empty project");
+    assert!(result.success, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("All 0 specs passed validation"),
+        "{}",
+        result.stdout
+    );
 }
 
 #[test]
@@ -245,4 +250,58 @@ fn test_validate_json_output() {
         .unwrap();
     assert_eq!(issue["severity"], "warning");
     assert_eq!(issue["message"], "Parent spec not found: 099-gone");
+}
+
+#[test]
+fn test_validate_check_deps_reports_cycle_reached_from_a_spec() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+    init_project(cwd, true);
+    write_spec(
+        cwd,
+        "001-example-feature",
+        "planned",
+        "depends_on:\n- 003-bar\n",
+    );
+    write_spec(
+        cwd,
+        "003-bar",
+        "planned",
+        "depends_on:\n- 001-example-feature\n",
+    );
+    // 004 is not on the cycle but depends on it.
+    write_spec(
+        cwd,
+        "004-baz",
+        "planned",
+        "depends_on:\n- 001-example-feature\n",
+    );
+
+    let result = exec_cli(&["validate", "4", "--check-deps"], cwd);
+    assert!(!result.success, "{}", result.stdout);
+    assert!(
+        result.stdout.contains("Circular dependency detected"),
+        "{}",
+        result.stdout
+    );
+}
+
+#[test]
+fn test_validate_reports_parent_cycle_and_self_parent() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+    init_project(cwd, true);
+    write_spec(cwd, "001-example-feature", "planned", "parent: 002-foo\n");
+    write_spec(cwd, "002-foo", "planned", "parent: 001-example-feature\n");
+    write_spec(cwd, "003-bar", "planned", "parent: '3'\n");
+
+    let result = validate_specs(cwd);
+    assert!(!result.success);
+    let out = &result.stdout;
+    assert_eq!(
+        out.matches("Circular parent relationship detected").count(),
+        2,
+        "{out}"
+    );
+    assert!(out.contains("Spec cannot be its own parent"), "{out}");
 }
