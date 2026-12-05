@@ -146,11 +146,34 @@ fn validate_value(
         (
             FieldKind::Enum {
                 options,
+                multi,
                 allow_custom,
                 ..
             },
-            FieldValue::Strings(values),
+            value,
         ) => {
+            // Single-select values are carried as `FieldValue::String` (the
+            // shape adapters return on read); a one-element `Strings` is
+            // tolerated, matching the markdown adapter's write path.
+            // Multi-select values are always `Strings`. Arity is checked
+            // before options: two values in a single-select field are
+            // invalid even when the field allows custom values.
+            let values: &[String] = match value {
+                FieldValue::String(s) if !*multi => std::slice::from_ref(s),
+                FieldValue::String(_) => {
+                    return Err(
+                        "multi-select field expects a list of values, got a single string".into(),
+                    );
+                }
+                FieldValue::Strings(v) if *multi || v.len() == 1 => v,
+                FieldValue::Strings(v) => {
+                    return Err(format!(
+                        "single-select field accepts exactly one value, got {}",
+                        v.len()
+                    ));
+                }
+                _ => return Err("value type does not match field kind".into()),
+            };
             if *allow_custom || options.is_empty() {
                 return Ok(());
             }
@@ -262,4 +285,92 @@ pub fn get_stats(state: Arc<ServerState>) -> Result<Value, McpToolError> {
         "tags": tag_counts,
         "unique_tags": unique_tags.len(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_value;
+    use leanspec_core::model::{EnumOption, FieldKind, FieldValue};
+
+    fn enum_kind(multi: bool, allow_custom: bool) -> FieldKind {
+        FieldKind::Enum {
+            options: vec![
+                EnumOption::simple("planned", "Planned"),
+                EnumOption::simple("complete", "Complete"),
+            ],
+            multi,
+            allow_custom,
+            dynamic: false,
+        }
+    }
+
+    fn strings(values: &[&str]) -> FieldValue {
+        FieldValue::Strings(values.iter().map(|s| s.to_string()).collect())
+    }
+
+    #[test]
+    fn single_select_accepts_string_and_one_element_strings() {
+        let kind = enum_kind(false, false);
+        assert_eq!(validate_value(&kind, &FieldValue::from("planned")), Ok(()));
+        assert_eq!(validate_value(&kind, &strings(&["complete"])), Ok(()));
+    }
+
+    #[test]
+    fn single_select_rejects_unknown_option_and_wrong_arity() {
+        let kind = enum_kind(false, false);
+        assert_eq!(
+            validate_value(&kind, &FieldValue::from("someday")),
+            Err("value 'someday' is not a declared option".into())
+        );
+        assert_eq!(
+            validate_value(&kind, &strings(&["planned", "complete"])),
+            Err("single-select field accepts exactly one value, got 2".into())
+        );
+        assert_eq!(
+            validate_value(&kind, &strings(&[])),
+            Err("single-select field accepts exactly one value, got 0".into())
+        );
+    }
+
+    #[test]
+    fn single_select_with_custom_values_accepts_any_string() {
+        let kind = enum_kind(false, true);
+        assert_eq!(validate_value(&kind, &FieldValue::from("someone")), Ok(()));
+    }
+
+    #[test]
+    fn single_select_with_custom_values_still_rejects_two_values() {
+        let kind = enum_kind(false, true);
+        assert_eq!(
+            validate_value(&kind, &strings(&["someone", "someone-else"])),
+            Err("single-select field accepts exactly one value, got 2".into())
+        );
+    }
+
+    #[test]
+    fn multi_select_requires_string_list_of_declared_options() {
+        let kind = enum_kind(true, false);
+        assert_eq!(
+            validate_value(&kind, &strings(&["planned", "complete"])),
+            Ok(())
+        );
+        assert_eq!(validate_value(&kind, &strings(&[])), Ok(()));
+        assert_eq!(
+            validate_value(&kind, &strings(&["planned", "someday"])),
+            Err("value 'someday' is not a declared option".into())
+        );
+        assert_eq!(
+            validate_value(&kind, &FieldValue::from("planned")),
+            Err("multi-select field expects a list of values, got a single string".into())
+        );
+    }
+
+    #[test]
+    fn enum_rejects_non_string_values() {
+        let kind = enum_kind(false, false);
+        assert_eq!(
+            validate_value(&kind, &FieldValue::Bool(true)),
+            Err("value type does not match field kind".into())
+        );
+    }
 }
