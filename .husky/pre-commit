@@ -1,16 +1,16 @@
 #!/bin/sh
 # Format Rust code before commit (fast operation)
 echo "🎨 Formatting Rust code..."
-cd rust && cargo fmt --all
-
-if [ $? -ne 0 ]; then
+if ! cargo fmt --all --manifest-path rust/Cargo.toml; then
   echo "❌ Rust formatting failed!"
   exit 1
 fi
 
-# Stage any Rust files that were formatted
-git add -u "*.rs" 2>/dev/null || true
-cd ..
+# Stage any Rust files that were formatted. Stay in the repository root:
+# in a linked worktree git passes GIT_DIR to hooks, so a git command run
+# from rust/ would treat rust/ as the work tree root and stage every
+# tracked Rust file as deleted.
+git add -u -- 'rust/*.rs' 2>/dev/null || true
 
 echo "✅ Rust code formatted!"
 
