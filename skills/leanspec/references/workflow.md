@@ -47,7 +47,12 @@ every existing item you found.
    - **Requirements** — `- [ ]` checklist of independently verifiable items.
    - **Non-goals** — what this explicitly does not do.
    - **Technical notes** (optional) — architecture, APIs, trade-offs.
-   - **Acceptance criteria** — measurable definition of done.
+   - **Failure modes** — per external read/write: fail open or closed,
+     timeout, retry, dead-letter, user-visible outcome (or "none" and why).
+   - **Rollout** — deploy order, legacy data, newly required fields (or
+     "none" and why).
+   - **Acceptance criteria** — measurable definition of done, each naming
+     its measurement and the negative case.
 
 **Gate:** the spec is readable by someone with no session context.
 
@@ -65,8 +70,11 @@ every existing item you found.
    - Are there existing solutions that could replace the proposed design?
 3. **Update the spec** with findings: specific paths, exact names, edge cases,
    known blockers.
-4. **Readiness checklist:**
-   - [ ] All referenced code paths verified.
+4. **Apply the review checks** in SKILL.md (Refine): evidence, platform
+   constraints, falsifiable acceptance criteria, side-effect inventory, and
+   a consistency pass after every amendment.
+5. **Readiness checklist:**
+   - [ ] All referenced code paths verified, by path and symbol.
    - [ ] Technical approach validated against the codebase.
    - [ ] Dependencies available.
    - [ ] No blocking unknowns remain.
@@ -102,12 +110,15 @@ without further research.
    - `pnpm test`
    - `pnpm lint`
    - `leanspec validate`
-2. For every acceptance criterion, find a **specific** commit, file, or test
-   that proves it. Tick the box only if you can point to that evidence.
+2. After merge, for every acceptance criterion, find a **specific** commit,
+   file, or test in the merged code that proves it. Tick the box only if you
+   can point to that evidence; un-tick anything unmeasured.
 3. Run `git log --oneline --since="<create-date>"` for any relevant paths and
    cross-check against the spec.
-4. Transition the spec to the adapter's "done" state using the declared value.
-5. Append a short implementation note (links to commits, PRs, dashboards).
+4. Move leftovers to a named open spec and link it.
+5. Transition the spec to the adapter's "done" state using the declared
+   value; any status written in the body must match it.
+6. Append a short implementation note (links to commits, PRs, dashboards).
 
 **If anything fails:** stay in-progress, fix the cause, re-run. Never mark
 done on red.
@@ -133,7 +144,7 @@ tests missing or failing.
 Use when specs need structure, relationships are unclear, or the board is
 cluttered.
 
-Survey first with `leanspec board`, `leanspec board --group-by parent`,
+Survey first with `leanspec board`, `leanspec board --by-parent`,
 `leanspec stats`. Then apply:
 
 | Pattern                                   | Action                                    |
@@ -142,5 +153,5 @@ Survey first with `leanspec board`, `leanspec board --group-by parent`,
 | Spec can't start without another          | Add a `depends_on` link                   |
 | Completed spec still in-progress on board | Transition via `update`                   |
 | Stale, low-value spec                     | Transition to the adapter's archive state |
-| Spec > ~2000 tokens                       | Split into parent + children              |
+| Spec > ~2000 tokens (validate warns >3500) | Split into parent + children             |
 | Duplicates / overlapping specs            | Merge or archive redundant one            |

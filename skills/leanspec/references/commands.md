@@ -1,25 +1,27 @@
 # Command Reference
 
-The `leanspec` CLI is in the middle of a pivot (see
-[adapters.md](./adapters.md)): the **adapter abstraction** and the new
-`leanspec capabilities` command are in place, but most existing commands
-(`list`, `board`, `view`, `create`, `update`, `stats`, `gantt`, etc.) are
-still markdown-specific and use frontmatter-level vocabulary. Generalising
-them to go through the `Adapter` trait is a follow-up. In the meantime:
+The `leanspec` CLI is moving every command onto the **adapter abstraction**
+(see [adapters.md](./adapters.md)). Some commands work on any adapter, some
+only on markdown projects, and a few are not migrated yet:
 
 - **Always call `leanspec capabilities` first.** It is fully adapter-aware
   and returns the active adapter's fields, enum values, and link types.
-- When passing values to markdown-backed commands, use the values the
-  adapter's capabilities advertise.
-- A few commands (`backfill`, `compact`, `analyze`, `split`, `migrate`,
-  `tokens`) are inherently markdown-only and are noted as such below.
+- When passing values to any command, use the values the adapter's
+  capabilities advertise.
+- Markdown-only commands (`rel`, `deps`, `validate`, `check`, `tokens`,
+  `templates`, `split`, `compact`, `migrate`) error cleanly on any other
+  adapter.
+- **Not migrated yet:** `children`, `timeline`, `gantt`, `open`, `analyze`,
+  `backfill` and `files` exit with an error ("not yet migrated to the
+  adapter API", or "requires a markdown adapter" on other adapters). Use
+  `leanspec rel <parent>` to see a spec's children. If you need one of the
+  others, say it is unavailable rather than working around it silently.
 
 Run `leanspec --help` or `leanspec <command> --help` for authoritative flag
 documentation.
 
-If `leanspec` is not on `PATH`, run it through npx with the package named
-explicitly: `npx -y -p @leanspec/cli leanspec <command>`. A plain
-`npx @leanspec/cli <command>` fails because the package has two binaries.
+If `leanspec` is not on `PATH`, run it through npx as described in
+[SKILL.md](../SKILL.md#start-every-session-with-capability-discovery).
 
 ## Session start — always
 
@@ -90,7 +92,6 @@ leanspec rel rm <child> --parent
 leanspec rel add <id> --depends-on <other>
 leanspec rel rm <id> --depends-on <other>
 
-leanspec children <parent>
 leanspec deps <id>
 leanspec deps <id> --upstream
 leanspec deps <id> --downstream
@@ -99,6 +100,10 @@ leanspec deps <id> --depth 5
 
 The legal link-type names come from `capabilities.link_types` — if the
 adapter doesn't declare `depends_on`, for instance, that command will error.
+`rel add` refuses a target that doesn't exist, a cycle, and a pair that would
+be both parent/child and dependency, and stores links by full spec id.
+`create --parent/--depends-on` keeps the target as typed, and warns when it
+matches no spec.
 
 ## Validation & project overview
 
@@ -110,18 +115,15 @@ leanspec validate --warnings-only
 
 leanspec stats
 leanspec stats --detailed
-leanspec timeline --months 6
-leanspec gantt
 leanspec board --group-by status
-leanspec board --group-by parent
+leanspec board --by-parent
 ```
 
 ## Utilities
 
 ```bash
-leanspec check            # detect id/sequence conflicts
-leanspec check --fix
-leanspec open <id>        # open in editor (markdown adapter)
+leanspec check            # detect duplicate spec numbers (exit 1) and gaps
+leanspec check --fix      # preview renames only; nothing is changed
 ```
 
 ## Markdown-only commands
@@ -134,13 +136,8 @@ leanspec tokens
 leanspec tokens <id>
 leanspec tokens <id> --verbose
 
-leanspec analyze <id>
-
 leanspec split <id> --output "DESIGN.md:100-250"
 leanspec compact <id> --remove "100-250"
-
-leanspec backfill --dry-run
-leanspec backfill --force --assignee --transitions
 
 leanspec migrate <input-path>
 ```
@@ -167,5 +164,4 @@ leanspec <command> -o json     # parseable
 ## Notes
 
 - Flags are kebab-case (`--check-deps`, `--group-by`).
-- Use `rel` to mutate relationships; `children` and `deps` are read-only views.
-- `files` supports `--size`; there is no `--type` flag.
+- Use `rel` to mutate relationships; `rel <id>` and `deps` are read-only views.

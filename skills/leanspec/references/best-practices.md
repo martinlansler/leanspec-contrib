@@ -10,7 +10,8 @@ capabilities` rather than hard-coded in agent behaviour.
   start of every session.
 - **Use the CLI for every operation.** Never edit frontmatter, YAML, or the
   backend's UI by hand.
-- **Keep specs short.** Target under ~2000 tokens. Split when larger.
+- **Keep specs short.** Target under ~2,000 tokens; `leanspec validate`
+  warns above 3,500 and fails above 5,000. Split when larger.
 - **Write intent first.** Problem, motivation, desired outcome come before
   design; design comes before plan.
 - **Pass every known field to `create`.** No empty-then-patch.

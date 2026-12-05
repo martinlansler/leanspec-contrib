@@ -14,6 +14,10 @@ name, or field key here.
 
 ## Start every session with capability discovery
 
+If `leanspec` is not on `PATH`, run it through npx with the package named
+explicitly: `npx -y -p @leanspec/cli leanspec <command>`. A plain
+`npx @leanspec/cli <command>` fails because the package ships two binaries.
+
 Before reading, writing, or linking any specs, run:
 
 ```bash
@@ -68,7 +72,13 @@ Capture intent as a new, durable artifact.
    - **Overview** — what problem this solves and why it matters.
    - **Requirements** — a checklist of independently verifiable items.
    - **Non-goals** — what's explicitly out of scope.
-   - **Acceptance criteria** — measurable definition of done.
+   - **Failure modes** — for each external read or write: fail open or
+     closed, timeout, retry, dead-letter, and what the user sees. Write
+     "none" with the reason when there is no external read or write.
+   - **Rollout** — deploy order, what happens to legacy data, and any
+     newly required fields. Write "none" with the reason when nothing is
+     deployed or migrated.
+   - **Acceptance criteria** — measurable definition of done (see Refine).
 3. Link relationships as they emerge. Use the adapter's declared link types
    (typically `parent` for hierarchy and `depends_on` for blockers — confirm
    via `capabilities`).
@@ -81,7 +91,29 @@ Make the spec implementation-ready before coding starts.
 2. Find existing patterns to reuse; note concrete paths and function signatures
    in the spec.
 3. Validate dependencies are available.
-4. Gate: no blocking unknowns; every checklist item is specific and actionable.
+4. Apply the review checks below.
+5. Gate: no blocking unknowns; every checklist item is specific and actionable.
+
+**Review checks** — these catch the most common review findings:
+
+- **Evidence, not memory.** Every statement about the current system cites
+  the path and symbol you opened in this session (not a line number, which
+  drifts). Counts come from a named search (say which). Mark anything you
+  could not verify `UNVERIFIED`, or leave it out. Say "new", never
+  "existing", for things that don't exist yet.
+- **Platform constraints per decision.** For each decision that relies on
+  an external service or platform, list the exact permissions,
+  condition/expression limits, quotas and region limits it depends on, with
+  a link to the doc.
+- **Falsifiable acceptance criteria.** Each criterion names how it is
+  measured (test, query, metric, command) and includes the negative case
+  (what must *not* happen).
+- **Side-effect inventory.** The plan lists every document, config or record
+  the change makes false, or says "none".
+- **Consistency pass after every amendment.** Re-read the non-goals, open
+  questions and acceptance criteria against every decision. Search the spec
+  for each term or number you changed. Fold any open question the code can
+  answer into a decision.
 
 ### 4. Implement
 
@@ -100,12 +132,30 @@ Execute against the refined spec.
 
 Close the loop against reality, not status.
 
-1. Run the project's quality gates (tests, typecheck, lint, build).
-2. Re-read the spec's acceptance criteria and tick each one only if you can
-   point to the commit, test, or file that proves it.
-3. Transition the spec to its adapter-declared "done" state, and append a
-   short implementation note.
-4. If anything failed, stay in-progress, fix the cause, and re-run.
+1. Run the project's quality gates (tests, typecheck, lint, build) on the
+   branch.
+2. **After merge, close out against the merged code**, not the branch or
+   your memory. Re-read the acceptance criteria and tick each one only if
+   you can point to the commit, test, or file that proves it. Un-tick
+   anything that was not measured.
+3. Move leftovers to a named open spec (link it); never leave them as
+   unticked items in a "done" spec.
+4. Transition the spec to its adapter-declared "done" state, and append a
+   short implementation note. Any status written in the body must match the
+   metadata.
+5. If anything failed, stay in-progress, fix the cause, and re-run.
+
+## Tool honesty
+
+These apply in every phase:
+
+- After any metadata write (`create`, `update`, `rel`), re-read the item
+  (`leanspec view <id>`) and confirm the change persisted, links included.
+- Link to items by the full id the adapter shows for them (from `view` or
+  `search`), not by a bare number or a title. `create` keeps a link target
+  exactly as typed.
+- If a tool or command is unavailable or errors, say so in the PR or spec
+  instead of working around it silently.
 
 ## Relationship types
 
@@ -141,7 +191,9 @@ most common shapes:
 
 ## Context economy
 
-- Keep each item under ~2000 tokens. Split if larger.
+- Aim for under ~2,000 tokens per item. On markdown projects
+  `leanspec validate` warns above 3,500 tokens and fails above 5,000; check
+  with `leanspec tokens <id>` and split before the warning.
 - Favour bullet lists over prose.
 - Use references to external docs rather than copying them.
 - Checklists are for actionable items only — plain lists for everything else.
