@@ -16,7 +16,9 @@
 //!                       (resolved once; cached in Arc<ServerState>)
 //!
 //! stdio  ─┐
-//!         │  JSON-RPC framing (protocol.rs)
+//!         │  one line per message (lib.rs::handle_line)
+//!         ↓
+//!     JSON-RPC envelope (protocol.rs); notifications get no reply
 //!         ↓
 //!     dispatch (lib.rs::handle_request, takes Arc<ServerState>)
 //!         ↓
@@ -43,13 +45,56 @@ use crate::error::McpToolError;
 use crate::protocol::{McpRequest, McpResponse};
 use crate::state::ServerState;
 
-/// Dispatch one MCP request against the shared server state.
+/// Handle one line read from stdio. Returns `None` when nothing may be sent
+/// back (a notification).
+///
+/// Invalid JSON is answered with `-32700` and `"id": null`. Valid JSON that
+/// is not a request object (a missing or non-string `method`, a bad `id`, a
+/// batch array) is answered with `-32600`, carrying the message's `id` when
+/// it is a string or number so the client can match the error.
+pub async fn handle_line(state: Arc<ServerState>, line: &str) -> Option<McpResponse> {
+    let value: Value = match serde_json::from_str(line) {
+        Ok(value) => value,
+        Err(e) => {
+            return Some(McpResponse::error(
+                Some(Value::Null),
+                -32700,
+                format!("parse error: {e}"),
+            ))
+        }
+    };
+    let id = match value.get("id") {
+        Some(id @ (Value::String(_) | Value::Number(_))) => id.clone(),
+        _ => Value::Null,
+    };
+    match serde_json::from_value::<McpRequest>(value) {
+        Ok(request) => handle_message(state, request).await,
+        Err(e) => Some(McpResponse::error(
+            Some(id),
+            -32600,
+            format!("invalid request: {e}"),
+        )),
+    }
+}
+
+/// Handle one parsed message. Returns `None` for a notification: JSON-RPC
+/// 2.0 forbids a reply to a message without an `id`, even an error.
+pub async fn handle_message(state: Arc<ServerState>, request: McpRequest) -> Option<McpResponse> {
+    if request.is_notification() {
+        // `notifications/initialized` and any other notification need no work.
+        return None;
+    }
+    Some(handle_request(state, request).await)
+}
+
+/// Dispatch one MCP request (a message with an `id`) against the shared
+/// server state. Notifications must go through [`handle_message`], which
+/// drops them.
 pub async fn handle_request(state: Arc<ServerState>, request: McpRequest) -> McpResponse {
     match request.method.as_str() {
         "initialize" => handle_initialize(request.id),
         "tools/list" => handle_tools_list(&state, request.id),
         "tools/call" => handle_tool_call(state, request.id, request.params).await,
-        "notifications/initialized" => McpResponse::success(request.id, Value::Null),
         other => McpResponse::error(request.id, -32601, format!("method not found: {other}")),
     }
 }
