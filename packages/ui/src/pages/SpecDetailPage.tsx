@@ -136,14 +136,17 @@ export function SpecDetailPage() {
     }
   }
 
-  const [prevErrorInputs, setPrevErrorInputs] = useState<{
-    error: unknown;
-    describe: typeof describeError;
-  } | null>(null);
-  if (prevErrorInputs?.error !== specQuery.error || prevErrorInputs?.describe !== describeError) {
-    setPrevErrorInputs({ error: specQuery.error, describe: describeError });
-    if (specQuery.error) {
-      setError(describeError(specQuery.error));
+  // Re-describe when the error changes or its message does (e.g. language
+  // switch). Compared by the query's error object and the message string,
+  // both stable between renders, so this cannot loop.
+  const specErrorMessage = specQuery.error ? describeError(specQuery.error) : null;
+  const [prevSpecError, setPrevSpecError] = useState<unknown>(null);
+  const [prevSpecErrorMessage, setPrevSpecErrorMessage] = useState<string | null>(null);
+  if (prevSpecError !== specQuery.error || prevSpecErrorMessage !== specErrorMessage) {
+    setPrevSpecError(specQuery.error);
+    setPrevSpecErrorMessage(specErrorMessage);
+    if (specErrorMessage !== null) {
+      setError(specErrorMessage);
       setLoading(false);
     }
   }
