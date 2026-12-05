@@ -87,7 +87,7 @@ impl std::str::FromStr for SpecPriority {
 }
 
 /// A status transition record for tracking spec lifecycle
-#[derive(Debug, Clone, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
 #[ts(export, export_to = "../../../packages/ui/src/types/generated/")]
 pub struct StatusTransition {
     pub status: SpecStatus,
@@ -95,7 +95,7 @@ pub struct StatusTransition {
 }
 
 /// Frontmatter parsed from a spec markdown file
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SpecFrontmatter {
     pub status: SpecStatus,
     pub created: String,
@@ -155,6 +155,18 @@ pub struct SpecFrontmatter {
     /// Custom fields from config (stored as key-value pairs)
     #[serde(flatten)]
     pub custom: std::collections::HashMap<String, serde_yaml::Value>,
+}
+
+impl SpecFrontmatter {
+    /// `true` when `self` and `other` differ only in `updated_at`, i.e. a
+    /// write would change nothing but the timestamp.
+    pub fn same_content_as(&self, other: &SpecFrontmatter) -> bool {
+        let mut a = self.clone();
+        let mut b = other.clone();
+        a.updated_at = None;
+        b.updated_at = None;
+        a == b
+    }
 }
 
 impl SpecFrontmatter {

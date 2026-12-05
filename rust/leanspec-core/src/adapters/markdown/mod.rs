@@ -1049,8 +1049,20 @@ impl Adapter for MarkdownAdapter {
             let effective_title = req.title.clone().unwrap_or_else(|| spec.title.clone());
             let effective_body = match req.fields.get(field::CONTENT).and_then(|v| v.as_str()) {
                 Some(b) => strip_leading_title(b, &effective_title),
-                None => spec.content.trim_start_matches('\n').to_string(),
+                // The stored body starts with the current `# Title`; drop it so
+                // the heading written below is the only one.
+                None => strip_leading_title(&spec.content, &spec.title),
             };
+            let current_body = strip_leading_title(&spec.content, &spec.title);
+
+            // Write only when something really changed, and then record it.
+            let unchanged = frontmatter.same_content_as(&spec.frontmatter)
+                && effective_title == spec.title
+                && effective_body.trim() == current_body.trim();
+            if unchanged {
+                return self.get(id);
+            }
+            frontmatter.updated_at = Some(chrono::Utc::now());
 
             let fm_yaml =
                 serde_yaml::to_string(&frontmatter).map_err(|e| AdapterError::ParseError {
@@ -1351,6 +1363,86 @@ mod tests {
             doc.field(field::TAGS).and_then(|v| v.as_strings()),
             Some(&["alpha".to_string()][..]),
         );
+    }
+
+    #[test]
+    fn update_with_unchanged_values_does_not_touch_the_file() {
+        let tmp = TempDir::new().unwrap();
+        let specs = tmp.path().join("specs");
+        std::fs::create_dir_all(&specs).unwrap();
+        write_spec(&specs, "001-example-feature", "planned", None);
+        write_spec(&specs, "018-foo", "planned", None);
+        let readme = specs.join("001-example-feature").join("README.md");
+        let adapter = MarkdownAdapter::new(&specs);
+
+        let depends_on_018 = || UpdateRequest {
+            replace_links: Some(vec![ItemLink {
+                link_type: link::DEPENDS_ON.into(),
+                target_id: "018-foo".into(),
+                target_title: None,
+            }]),
+            ..Default::default()
+        };
+        adapter
+            .update("001-example-feature", &depends_on_018())
+            .unwrap();
+        let after_add = std::fs::read_to_string(&readme).unwrap();
+        assert!(after_add.contains("updated_at"), "{after_add}");
+
+        // Re-adding the relationship, and re-sending the current status and
+        // title, must leave the file byte-for-byte unchanged.
+        adapter
+            .update("001-example-feature", &depends_on_018())
+            .unwrap();
+        let mut fields = HashMap::new();
+        fields.insert(field::STATUS.into(), FieldValue::from("planned"));
+        let doc = adapter
+            .update(
+                "001-example-feature",
+                &UpdateRequest {
+                    title: Some(adapter.get("001-example-feature").unwrap().title),
+                    fields,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(doc.field_str(field::STATUS), Some("planned"));
+        assert_eq!(std::fs::read_to_string(&readme).unwrap(), after_add);
+    }
+
+    #[test]
+    fn title_only_update_still_bumps_updated_at() {
+        let tmp = TempDir::new().unwrap();
+        let specs = tmp.path().join("specs");
+        std::fs::create_dir_all(&specs).unwrap();
+        write_spec(&specs, "001-example-feature", "planned", None);
+        let readme = specs.join("001-example-feature").join("README.md");
+        let adapter = MarkdownAdapter::new(&specs);
+
+        let updated_at = || {
+            let text = std::fs::read_to_string(&readme).unwrap();
+            text.lines()
+                .find(|l| l.starts_with("updated_at:"))
+                .map(str::to_string)
+        };
+        assert_eq!(updated_at(), None);
+
+        adapter
+            .update(
+                "001-example-feature",
+                &UpdateRequest {
+                    title: Some("Renamed Feature".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let text = std::fs::read_to_string(&readme).unwrap();
+        assert!(text.contains("# Renamed Feature"), "{text}");
+        assert!(updated_at().is_some(), "{text}");
+        // The new heading replaces the old one instead of stacking on it.
+        let headings: Vec<&str> = text.lines().filter(|l| l.starts_with("# ")).collect();
+        assert_eq!(headings, vec!["# Renamed Feature"], "{text}");
+        assert!(text.contains("Body."), "{text}");
     }
 
     #[test]
