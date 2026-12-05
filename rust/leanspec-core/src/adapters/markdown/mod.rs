@@ -352,6 +352,29 @@ impl MarkdownAdapter {
             .ok_or_else(|| AdapterError::NotFound(id.to_string()))
     }
 
+    /// Rewrite link targets given as a bare spec number ("018", "18") to the
+    /// full id of the spec with exactly that number, so stored links are
+    /// canonical. Unknown numbers are kept as written; an ambiguous number is
+    /// an error.
+    fn resolve_link_numbers(&self, links: &[ItemLink]) -> Result<Vec<ItemLink>, AdapterError> {
+        links
+            .iter()
+            .map(|l| {
+                let mut l = l.clone();
+                let is_number =
+                    !l.target_id.is_empty() && l.target_id.bytes().all(|b| b.is_ascii_digit());
+                if is_number {
+                    match self.get(&l.target_id) {
+                        Ok(doc) => l.target_id = doc.id,
+                        Err(AdapterError::NotFound(_)) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                Ok(l)
+            })
+            .collect()
+    }
+
     /// Invalidate cached spec entries for a changed path on disk.
     ///
     /// Used by file-system watchers to keep the in-memory cache coherent when
@@ -939,7 +962,8 @@ impl Adapter for MarkdownAdapter {
         let dir_name = format!("{:03}-{}", number, slug);
 
         let now = chrono::Utc::now();
-        let mut frontmatter = fields_to_frontmatter(&req.fields, &req.links)?;
+        let links = self.resolve_link_numbers(&req.links)?;
+        let mut frontmatter = fields_to_frontmatter(&req.fields, &links)?;
         if frontmatter.created_at.is_none() {
             frontmatter.created_at = Some(now);
         }
@@ -983,6 +1007,7 @@ impl Adapter for MarkdownAdapter {
         // First pass: status/priority/tags/assignee + link rewrites go through
         // SpecWriter so we pick up status-transition tracking and atomic writes.
         if let Some(ref links) = req.replace_links {
+            let links = self.resolve_link_numbers(links)?;
             let depends: Vec<String> = links
                 .iter()
                 .filter(|l| l.link_type == link::DEPENDS_ON)
@@ -1248,6 +1273,96 @@ mod tests {
             "---\nstatus: {status}\ncreated: '2025-01-01'\n{priority_line}---\n\n# Test {name}\n\nBody.\n"
         );
         std::fs::write(spec_dir.join("README.md"), content).unwrap();
+    }
+
+    fn depends_on(targets: &[&str]) -> Vec<ItemLink> {
+        targets
+            .iter()
+            .map(|t| ItemLink {
+                link_type: link::DEPENDS_ON.into(),
+                target_id: (*t).into(),
+                target_title: None,
+            })
+            .collect()
+    }
+
+    fn stored_links(adapter: &MarkdownAdapter, id: &str, kind: &str) -> Vec<String> {
+        adapter
+            .get(id)
+            .unwrap()
+            .links
+            .into_iter()
+            .filter(|l| l.link_type == kind)
+            .map(|l| l.target_id)
+            .collect()
+    }
+
+    #[test]
+    fn links_given_as_numbers_are_stored_as_full_ids() {
+        let tmp = TempDir::new().unwrap();
+        write_spec(tmp.path(), "018-foo", "planned", None);
+        write_spec(tmp.path(), "188-bar", "planned", None);
+        let adapter = MarkdownAdapter::new(tmp.path());
+
+        let mut links = depends_on(&["018", "188-bar", "999"]);
+        links.push(ItemLink {
+            link_type: link::PARENT.into(),
+            target_id: "18".into(),
+            target_title: None,
+        });
+        let doc = adapter
+            .create(&CreateRequest {
+                slug: Some("example-feature".into()),
+                title: "Example Feature".into(),
+                schema_id: None,
+                fields: HashMap::new(),
+                links,
+            })
+            .unwrap();
+        // Unknown numbers are kept as written.
+        assert_eq!(
+            stored_links(&adapter, &doc.id, link::DEPENDS_ON),
+            vec!["018-foo", "188-bar", "999"]
+        );
+        assert_eq!(
+            stored_links(&adapter, &doc.id, link::PARENT),
+            vec!["018-foo"]
+        );
+
+        adapter
+            .update(
+                &doc.id,
+                &UpdateRequest {
+                    replace_links: Some(depends_on(&["188"])),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            stored_links(&adapter, &doc.id, link::DEPENDS_ON),
+            vec!["188-bar"]
+        );
+    }
+
+    #[test]
+    fn ambiguous_link_number_is_rejected() {
+        let tmp = TempDir::new().unwrap();
+        write_spec(tmp.path(), "018-foo", "planned", None);
+        write_spec(tmp.path(), "018-copy", "planned", None);
+        write_spec(tmp.path(), "001-example-feature", "planned", None);
+        let adapter = MarkdownAdapter::new(tmp.path());
+
+        let err = adapter
+            .update(
+                "001-example-feature",
+                &UpdateRequest {
+                    replace_links: Some(depends_on(&["018"])),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert!(matches!(err, AdapterError::InvalidField { .. }), "{err:?}");
+        assert!(stored_links(&adapter, "001-example-feature", link::DEPENDS_ON).is_empty());
     }
 
     #[test]
