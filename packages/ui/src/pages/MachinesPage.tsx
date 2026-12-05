@@ -17,16 +17,16 @@ export function MachinesPage() {
     requestExecution,
   } = useMachineStore();
 
-  if (loading) {
-    return <MachinesSkeleton />;
-  }
-
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingLabel, setEditingLabel] = useState('');
 
   const sortedMachines = useMemo(() => {
     return [...machines].sort((a, b) => a.label.localeCompare(b.label));
   }, [machines]);
+
+  if (loading) {
+    return <MachinesSkeleton />;
+  }
 
   const startEditing = (id: string, label: string) => {
     setEditingId(id);
