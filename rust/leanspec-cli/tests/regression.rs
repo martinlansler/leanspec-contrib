@@ -182,8 +182,15 @@ fn test_regression_cli_reports_its_name_as_leanspec() {
         version.stdout
     );
 
-    let help = exec_cli(&["--help"], tmp.path());
-    assert!(help.stdout.contains("Usage: leanspec"), "{}", help.stdout);
+    // Clap takes the usage name from argv[0], so check text written in the
+    // source instead: the `rel` examples come from its doc comment.
+    let help = exec_cli(&["rel", "--help"], tmp.path());
+    assert!(help.success, "{}", help.stderr);
+    assert!(
+        help.stdout.contains("leanspec rel add 257 --parent 250"),
+        "{}",
+        help.stdout
+    );
 
     let hint = exec_cli(&["templates"], tmp.path());
     assert!(
@@ -191,4 +198,42 @@ fn test_regression_cli_reports_its_name_as_leanspec() {
         "{}",
         hint.stdout
     );
+}
+
+/// No user-facing text in the CLI source may tell users to run `lean-spec
+/// <cmd>`: that command is not installed. `.lean-spec/` paths and URLs are
+/// fine.
+#[test]
+fn test_regression_cli_source_never_names_the_old_command() {
+    fn rust_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                rust_files(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut files = Vec::new();
+    rust_files(&src, &mut files);
+    assert!(!files.is_empty());
+
+    let mut offenders = Vec::new();
+    for file in files {
+        let text = std::fs::read_to_string(&file).unwrap();
+        for (n, line) in text.lines().enumerate() {
+            for (at, _) in line.match_indices("lean-spec ") {
+                let before = line[..at].chars().last();
+                let after = line[at + "lean-spec ".len()..].chars().next();
+                let is_path_or_url = matches!(before, Some('.' | '/' | '-'));
+                if !is_path_or_url && after.is_some_and(|c| c.is_ascii_lowercase()) {
+                    offenders.push(format!("{}:{}: {}", file.display(), n + 1, line.trim()));
+                }
+            }
+        }
+    }
+    assert!(offenders.is_empty(), "{}", offenders.join("\n"));
 }
