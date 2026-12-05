@@ -24,6 +24,7 @@ import { ValidationDialog } from '../components/specs/validation-dialog';
 import { SpecDetailHeader } from '../components/spec-detail/spec-detail-header';
 import { SubSpecTabs, type EnrichedSubSpec } from '../components/spec-detail/sub-spec-tabs';
 import { SpecDetailContent } from '../components/spec-detail/spec-detail-content';
+import { useKeyedFetch } from '../hooks/useKeyedFetch';
 
 /**
  * Optimistically toggle a checkbox in markdown content.
@@ -67,11 +68,7 @@ export function SpecDetailPage() {
   const [relationshipsDialogOpen, setRelationshipsDialogOpen] = useState(false);
   const [isFocusMode, setIsFocusMode] = useState(false);
   const [tokenDialogOpen, setTokenDialogOpen] = useState(false);
-  const [tokenDialogLoading, setTokenDialogLoading] = useState(false);
-  const [tokenDialogData, setTokenDialogData] = useState<SpecTokenResponse | null>(null);
   const [validationDialogOpen, setValidationDialogOpen] = useState(false);
-  const [validationDialogLoading, setValidationDialogLoading] = useState(false);
-  const [validationDialogData, setValidationDialogData] = useState<SpecValidationResponse | null>(null);
   const [asyncMetadata, setAsyncMetadata] = useState<{
     tokenCount?: number;
     tokenStatus?: import('../types/api').TokenStatus;
@@ -165,21 +162,31 @@ export function SpecDetailPage() {
     if (specQuery.isLoading) setLoading(true);
   }
 
-  useEffect(() => {
-    if (!tokenDialogOpen || !resolvedProjectId || !spec?.specName) return;
-    backend.getSpecTokens(resolvedProjectId, spec.specName)
-      .then((data) => setTokenDialogData(data))
-      .catch(() => setTokenDialogData(null))
-      .finally(() => setTokenDialogLoading(false));
-  }, [backend, resolvedProjectId, spec?.specName, tokenDialogOpen]);
-
-  useEffect(() => {
-    if (!validationDialogOpen || !resolvedProjectId || !spec?.specName) return;
-    backend.getSpecValidation(resolvedProjectId, spec.specName)
-      .then((data) => setValidationDialogData(data))
-      .catch(() => setValidationDialogData(null))
-      .finally(() => setValidationDialogLoading(false));
-  }, [backend, resolvedProjectId, spec?.specName, validationDialogOpen]);
+  // Token / validation dialogs: fetch while open; loading is derived from
+  // whether the response for the current project+spec has arrived.
+  const dialogSpecName = spec?.specName;
+  const dialogRequestKey = resolvedProjectId && dialogSpecName
+    ? JSON.stringify([resolvedProjectId, dialogSpecName])
+    : null;
+  const fetchDialogTokens = useCallback(
+    () => (resolvedProjectId && dialogSpecName
+      ? backend.getSpecTokens(resolvedProjectId, dialogSpecName)
+      : Promise.resolve(null)),
+    [backend, resolvedProjectId, dialogSpecName]
+  );
+  const fetchDialogValidation = useCallback(
+    () => (resolvedProjectId && dialogSpecName
+      ? backend.getSpecValidation(resolvedProjectId, dialogSpecName)
+      : Promise.resolve(null)),
+    [backend, resolvedProjectId, dialogSpecName]
+  );
+  const { data: tokenDialogData, loading: tokenDialogLoading } =
+    useKeyedFetch<SpecTokenResponse | null>(tokenDialogOpen ? dialogRequestKey : null, fetchDialogTokens);
+  const { data: validationDialogData, loading: validationDialogLoading } =
+    useKeyedFetch<SpecValidationResponse | null>(
+      validationDialogOpen ? dialogRequestKey : null,
+      fetchDialogValidation
+    );
 
   const currentSpecName = spec?.specName;
 
@@ -370,16 +377,8 @@ export function SpecDetailPage() {
           currentTokenCount={currentTokenCount}
           currentValidationStatus={currentValidationStatus}
           asyncMetadata={asyncMetadata}
-          onOpenTokenDialog={() => {
-            if (!resolvedProjectId) return;
-            setTokenDialogOpen(true);
-            if (spec?.specName) setTokenDialogLoading(true);
-          }}
-          onOpenValidationDialog={() => {
-            if (!resolvedProjectId) return;
-            setValidationDialogOpen(true);
-            if (spec?.specName) setValidationDialogLoading(true);
-          }}
+          onOpenTokenDialog={() => { if (resolvedProjectId) setTokenDialogOpen(true); }}
+          onOpenValidationDialog={() => { if (resolvedProjectId) setValidationDialogOpen(true); }}
           t={t}
           i18n={i18n}
         />
@@ -416,7 +415,7 @@ export function SpecDetailPage() {
       {spec?.specName && tokenDialogOpen && (
         <TokenDetailsDialog
           open={tokenDialogOpen}
-          onClose={() => { setTokenDialogOpen(false); setTokenDialogData(null); }}
+          onClose={() => setTokenDialogOpen(false)}
           specName={spec.specName}
           data={tokenDialogData}
           loading={tokenDialogLoading}
@@ -425,7 +424,7 @@ export function SpecDetailPage() {
       {spec?.specName && validationDialogOpen && (
         <ValidationDialog
           open={validationDialogOpen}
-          onClose={() => { setValidationDialogOpen(false); setValidationDialogData(null); }}
+          onClose={() => setValidationDialogOpen(false)}
           specName={spec.specName}
           data={validationDialogData}
           loading={validationDialogLoading}
