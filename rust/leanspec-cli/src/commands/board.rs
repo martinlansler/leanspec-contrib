@@ -6,6 +6,7 @@
 //! schema-declared enum option order; column header colors come from the
 //! enum option's `color` field.
 
+use crate::commands::shared::{field_str, status_emoji};
 use colored::{ColoredString, Colorize};
 use leanspec_core::adapters::markdown::MarkdownAdapter;
 use leanspec_core::adapters::{Adapter, AdapterRegistry, ListFilter};
@@ -414,32 +415,11 @@ fn print_parent_json(docs: &[SpecDoc]) -> Result<(), Box<dyn Error>> {
     print_groups_json("parent", &groups, docs.len())
 }
 
-fn field_str<'a>(doc: &'a SpecDoc, schema: &SpecSchema, semantic_key: &str) -> Option<&'a str> {
-    let key = schema.key_for_semantic(semantic_key)?;
-    doc.fields.get(key)?.as_str()
-}
-
 fn parent_id(doc: &SpecDoc) -> Option<&str> {
     doc.links
         .iter()
         .find(|l| l.link_type == "parent")
         .map(|l| l.target_id.as_str())
-}
-
-/// Map a status enum value to a terminal emoji. Kept aligned with
-/// `commands::list::status_emoji` — the schema's `EnumOption::icon` is a
-/// lucide-react UI hint, not a terminal glyph.
-fn status_emoji(value: &str) -> &'static str {
-    match value {
-        "draft" => "📝",
-        "planned" => "📅",
-        "in-progress" => "⏳",
-        "complete" => "✅",
-        "archived" => "📦",
-        "open" => "🟢",
-        "closed" => "🔴",
-        _ => "•",
-    }
 }
 
 /// Color the given value using the schema-declared color on the matching

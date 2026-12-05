@@ -12,6 +12,7 @@
 
 use leanspec_core::adapters::markdown::MarkdownAdapter;
 use leanspec_core::adapters::{Adapter, AdapterCapabilities, AdapterRegistry};
+use leanspec_core::model::{SpecDoc, SpecSchema};
 use std::error::Error;
 
 /// Resolve the active adapter for a CLI command.
@@ -65,4 +66,29 @@ fn markdown_only_error(command: &str, adapter_name: &str) -> Box<dyn Error> {
          Run `leanspec capabilities` to see what operations are available."
     )
     .into()
+}
+
+/// The string value of the field a schema maps to `semantic_key`.
+pub fn field_str<'a>(doc: &'a SpecDoc, schema: &SpecSchema, semantic_key: &str) -> Option<&'a str> {
+    let key = schema.key_for_semantic(semantic_key)?;
+    doc.fields.get(key)?.as_str()
+}
+
+/// Map a status enum value to a terminal emoji.
+///
+/// The schema's `EnumOption::icon` field holds UI icon names (lucide-react
+/// style), not terminal emojis, so this mapping is intentionally kept in CLI
+/// space and covers both markdown statuses and the GitHub adapter's
+/// open/closed.
+pub fn status_emoji(value: &str) -> &'static str {
+    match value {
+        "draft" => "📝",
+        "planned" => "📅",
+        "in-progress" => "⏳",
+        "complete" => "✅",
+        "archived" => "📦",
+        "open" => "🟢",
+        "closed" => "🔴",
+        _ => "•",
+    }
 }
