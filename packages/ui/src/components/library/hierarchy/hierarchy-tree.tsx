@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react';
+import { useState, useMemo, useEffect, useEffectEvent, useRef } from 'react';
 import { ChevronRight } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { StatusBadge } from '../spec/status-badge';
@@ -88,9 +88,19 @@ export function HierarchyTree({
 
   // State for expanded nodes
   const [internalExpandedIds, setInternalExpandedIds] = useState<Set<string>>(() => getAllParentIds(treeRoots));
-  const hasInitialized = useRef(false);
+  const [hasInitialized, setHasInitialized] = useState(() => treeRoots.length > 0);
 
   const isControlled = controlledExpandedIds !== undefined;
+
+  // Initialization: expand all parent nodes once the first non-empty tree arrives
+  // (adjusting state during render instead of in an effect)
+  if (!hasInitialized && treeRoots.length > 0) {
+    setHasInitialized(true);
+    // Only set internal state if uncontrolled
+    if (!isControlled) {
+      setInternalExpandedIds(getAllParentIds(treeRoots));
+    }
+  }
   const expandedIds = isControlled ? controlledExpandedIds : internalExpandedIds;
 
   // Flatten the tree for rendering
@@ -104,16 +114,28 @@ export function HierarchyTree({
   // Track the last spec ID we successfully auto-expanded to avoid fighting user interactions
   const lastRevealedSpecId = useRef<string | null>(null);
 
-  // Initialization: Expand all recursive nodes on mount or when specs change drastically
-  useEffect(() => {
-    if (!hasInitialized.current && treeRoots.length > 0) {
-      // Only set internal state if uncontrolled
-      if (!isControlled) {
-        setInternalExpandedIds(getAllParentIds(treeRoots));
+  // Expand the ancestors in `path`. An effect event, so it reads the latest
+  // expanded state without re-running the effect below when the user
+  // expands or collapses nodes.
+  const revealPath = useEffectEvent((path: string[]) => {
+    let needsExpansion = false;
+    const newExpanded = new Set(expandedIds);
+
+    for (const id of path) {
+      if (!newExpanded.has(id)) {
+        newExpanded.add(id);
+        needsExpansion = true;
       }
-      hasInitialized.current = true;
     }
-  }, [treeRoots, isControlled]);
+
+    if (needsExpansion) {
+      if (isControlled) {
+        onExpandedChange?.(newExpanded);
+      } else {
+        setInternalExpandedIds(newExpanded);
+      }
+    }
+  });
 
   // Auto-expand/scroll logic
   useEffect(() => {
@@ -137,28 +159,12 @@ export function HierarchyTree({
 
     // Only expand if we found a path AND strictly need to reveal it (new selection or first successful find)
     if (path && lastRevealedSpecId.current !== selectedSpecId) {
-      let needsExpansion = false;
-      const newExpanded = new Set(expandedIds);
-
-      for (const id of path) {
-        if (!newExpanded.has(id)) {
-          newExpanded.add(id);
-          needsExpansion = true;
-        }
-      }
-
-      if (needsExpansion) {
-        if (isControlled) {
-          onExpandedChange?.(newExpanded);
-        } else {
-          setInternalExpandedIds(newExpanded);
-        }
-      }
+      revealPath(path);
 
       // Mark as revealed so we don't fight subsequent user collapses
       lastRevealedSpecId.current = selectedSpecId;
     }
-  }, [selectedSpecId, treeRoots]); // IMPORTANT: Do not include expandedIds here to avoid fighting user interactions
+  }, [selectedSpecId, treeRoots]); // expandedIds is read via revealPath so user interactions don't re-trigger this
 
   // Effect to scroll once flatData is ready and contains our item
   useEffect(() => {

@@ -58,12 +58,14 @@ export function SpecsNavSidebar({ mobileOpen = false, onMobileOpenChange }: Spec
 
   const specs = useMemo(() => (specsQuery.data as Spec[]) ?? [], [specsQuery.data]);
   const sessions = useMemo(() => sessionsQuery.data ?? [], [sessionsQuery.data]);
+  // When the sessions data was last received; the reference time for "recent"
+  const sessionsUpdatedAt = sessionsQuery.dataUpdatedAt;
   const loading = !currentProject || specsQuery.isLoading;
 
   const sessionStatusBySpec = useMemo(() => {
     const map = new Map<string, 'running' | 'attention' | 'completed'>();
     const completedWindowMs = 24 * 60 * 60 * 1000;
-    const now = Date.now();
+    const now = sessionsUpdatedAt;
 
     for (const session of sessions) {
       for (const specId of session.specIds ?? []) {
@@ -92,7 +94,7 @@ export function SpecsNavSidebar({ mobileOpen = false, onMobileOpenChange }: Spec
     }
 
     return map;
-  }, [sessions]);
+  }, [sessions, sessionsUpdatedAt]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [tagSearchQuery, setTagSearchQuery] = useState('');

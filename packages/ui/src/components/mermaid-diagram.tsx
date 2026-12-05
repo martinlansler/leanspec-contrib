@@ -26,9 +26,15 @@ export function MermaidDiagram({ chart, className = '' }: MermaidDiagramProps) {
   const { resolvedTheme } = useThemeStore();
   const { t } = useTranslation(['common', 'errors']);
 
+  const isEmptyChart = !chart || chart.trim().length === 0;
+
+  // Drop the previous diagram when the chart is cleared
+  if (isEmptyChart && svg !== '') {
+    setSvg('');
+  }
+
   useEffect(() => {
     if (!chart || chart.trim().length === 0) {
-      setSvg('');
       return;
     }
 
@@ -70,7 +76,7 @@ export function MermaidDiagram({ chart, className = '' }: MermaidDiagramProps) {
     };
   }, [chart, t, resolvedTheme]);
 
-  if (!chart || chart.trim().length === 0) {
+  if (isEmptyChart) {
     return null;
   }
 

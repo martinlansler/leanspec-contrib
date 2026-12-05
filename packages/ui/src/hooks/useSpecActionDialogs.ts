@@ -31,17 +31,18 @@ export function useSpecActionDialogs(projectId?: string) {
     if (!projectId) return;
     setActiveSpecName(specName);
     setTokenDialogOpen(true);
+    setTokenDialogLoading(true);
   }, [projectId]);
 
   const handleValidationClick = useCallback((specName: string) => {
     if (!projectId) return;
     setActiveSpecName(specName);
     setValidationDialogOpen(true);
+    setValidationDialogLoading(true);
   }, [projectId]);
 
   useEffect(() => {
     if (!tokenDialogOpen || !activeSpecName || !projectId) return;
-    setTokenDialogLoading(true);
     backend.getSpecTokens(projectId, activeSpecName)
       .then((data) => setTokenDialogData(data))
       .catch(() => setTokenDialogData(null))
@@ -50,7 +51,6 @@ export function useSpecActionDialogs(projectId?: string) {
 
   useEffect(() => {
     if (!validationDialogOpen || !activeSpecName || !projectId) return;
-    setValidationDialogLoading(true);
     backend.getSpecValidation(projectId, activeSpecName)
       .then((data) => setValidationDialogData(data))
       .catch(() => setValidationDialogData(null))
