@@ -1,8 +1,8 @@
 //! Tokens command — markdown-only.
 //!
 //! Counts tokens in one spec, every spec (archived included), or any file.
-//! Specs are found through the markdown adapter; a path that is not a spec
-//! is counted as a plain file.
+//! Specs are found through the markdown adapter; an existing file is counted
+//! as itself unless it is a spec's README.
 
 use crate::commands::shared::{require_markdown_project, resolve_adapter};
 use colored::Colorize;
@@ -27,26 +27,37 @@ pub fn run(
         return count_all_specs(adapter.as_ref(), &counter, verbose, output_format);
     };
 
-    // Check if it's a file path or spec reference
+    // An existing file is counted as that file, unless it is a spec's own
+    // README (found by its folder name), which gets the spec breakdown.
     let path_ref = Path::new(path);
-
-    // First, try as a spec reference. Only "not found" falls through to the
-    // file check; an ambiguous spec number is reported as such.
-    match adapter.get(path) {
-        Ok(doc) => {
-            return count_spec(&counter, &spec_file(&doc)?, &doc.id, verbose, output_format);
+    if path_ref.is_file() {
+        let folder = path_ref
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|n| n.to_str());
+        if let Some(Ok(doc)) = folder.map(|f| adapter.get(f)) {
+            let readme = spec_file(&doc)?;
+            if same_file(&readme, path_ref) {
+                return count_spec(&counter, &readme, &doc.id, verbose, output_format);
+            }
         }
-        Err(AdapterError::NotFound(_)) => {}
-        Err(e) => return Err(e.into()),
-    }
-
-    // Then try as a file path
-    if path_ref.exists() && path_ref.is_file() {
         return count_file(&counter, path_ref, verbose, output_format);
     }
 
-    // Not found
-    Err(format!("File or spec not found: {}", path).into())
+    // Otherwise it must be a spec reference. An ambiguous spec number or an
+    // unreadable spec is reported as such.
+    match adapter.get(path) {
+        Ok(doc) => count_spec(&counter, &spec_file(&doc)?, &doc.id, verbose, output_format),
+        Err(AdapterError::NotFound(_)) => Err(format!("File or spec not found: {}", path).into()),
+        Err(e) => Err(e.into()),
+    }
+}
+
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// The README path of a markdown spec, as the adapter records it.
@@ -65,11 +76,10 @@ fn count_all_specs(
     _verbose: bool,
     output_format: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let mut specs = adapter.list(&ListFilter {
+    let specs = adapter.list(&ListFilter {
         include_archived: true,
         ..Default::default()
     })?;
-    specs.sort_by(|a, b| a.id.cmp(&b.id));
 
     if specs.is_empty() {
         if output_format == "json" {

@@ -122,6 +122,7 @@ fn test_tokens_all_specs_json_includes_archived() {
     assert_eq!(json["count"], 2);
     let specs = json["specs"].as_array().unwrap();
     let ids: Vec<&str> = specs.iter().map(|s| s["path"].as_str().unwrap()).collect();
+    // In spec-number order, as the loader lists them.
     assert_eq!(ids, ["001-spec-one", "002-spec-two"]);
     let sum: u64 = specs.iter().map(|s| s["tokens"].as_u64().unwrap()).sum();
     assert_eq!(json["total"].as_u64().unwrap(), sum);
@@ -140,4 +141,83 @@ fn test_tokens_counts_a_plain_file() {
     let json: serde_json::Value = serde_json::from_str(&result.stdout).unwrap();
     assert_eq!(json["path"], "notes.md");
     assert!(json["total"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn test_tokens_file_inside_a_spec_folder_is_counted_as_that_file() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    create_spec(cwd, "my-spec");
+    write_file(
+        &cwd.join("specs/001-my-spec/DESIGN.md"),
+        "# Design\n\nShort.\n",
+    );
+
+    let design = exec_cli(
+        &["-o", "json", "tokens", "specs/001-my-spec/DESIGN.md"],
+        cwd,
+    );
+    assert!(design.success, "{}", design.stderr);
+    let json: serde_json::Value = serde_json::from_str(&design.stdout).unwrap();
+    assert_eq!(json["path"], "specs/001-my-spec/DESIGN.md");
+    assert!(json.get("frontmatter").is_none(), "{}", design.stdout);
+
+    // The spec's own README still gets the spec breakdown.
+    let readme = exec_cli(
+        &["-o", "json", "tokens", "specs/001-my-spec/README.md"],
+        cwd,
+    );
+    assert!(readme.success, "{}", readme.stderr);
+    let json: serde_json::Value = serde_json::from_str(&readme.stdout).unwrap();
+    assert_eq!(json["path"], "001-my-spec");
+    assert!(json["frontmatter"].as_u64().unwrap() > 0);
+}
+
+#[test]
+fn test_tokens_file_with_bad_frontmatter_in_a_spec_folder_is_still_counted() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    let dir = cwd.join("specs/005-x");
+    std::fs::create_dir_all(&dir).unwrap();
+    write_file(
+        &dir.join("README.md"),
+        "---\nstatus: [unclosed\n---\n\n# X\n",
+    );
+
+    let result = exec_cli(&["tokens", "specs/005-x/README.md"], cwd);
+    assert!(result.success, "{}", result.stderr);
+    assert!(result.stdout.contains("README.md"), "{}", result.stdout);
+}
+
+#[test]
+fn test_tokens_ambiguous_number_is_reported() {
+    let ctx = TestContext::new();
+    let cwd = ctx.path();
+
+    init_project(cwd, true);
+    for name in ["018-foo", "018-bar"] {
+        let dir = cwd.join("specs").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        write_file(
+            &dir.join("README.md"),
+            "---\nstatus: planned\ncreated: '2025-01-01'\n---\n\n# X\n",
+        );
+    }
+
+    let result = exec_cli(&["tokens", "18"], cwd);
+    assert!(!result.success);
+    assert!(
+        !result.stderr.contains("File or spec not found"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("018-bar") && result.stderr.contains("018-foo"),
+        "{}",
+        result.stderr
+    );
 }
