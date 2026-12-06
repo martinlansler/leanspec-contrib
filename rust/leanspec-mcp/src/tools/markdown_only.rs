@@ -30,10 +30,11 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ToolDefinition {
             name: "validate_spec".into(),
             description: "Validate a markdown spec against its schema — required fields, \
-                          enum values, frontmatter shape (errors) — and its size, with the \
-                          limits of `leanspec validate` (a warning above 3,500 tokens, an \
-                          error above 5,000). A parent or depends_on link that matches no \
-                          spec, or a number several specs share, is a warning. Markdown-only."
+                          enum values, frontmatter shape (errors) — and its token count, with \
+                          the same limits as `leanspec validate` (a warning when large, an \
+                          error when too large; the message names the limit). A parent or \
+                          depends_on link that matches no spec, or a number several specs \
+                          share, is a warning. Markdown-only."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -136,7 +137,9 @@ pub fn validate_spec(state: Arc<ServerState>, args: Value) -> Result<Value, McpT
         let mut warnings = unresolved_links(doc, &all);
 
         // Size, with the same validator and limits as `leanspec validate`.
-        for issue in token_validator.validate(&spec_info(doc)).errors {
+        // The validator reads only the body, so no file path is needed.
+        let info = doc_to_spec_info(doc, PathBuf::new(), None);
+        for issue in token_validator.validate(&info).errors {
             let message = format!("[{}] {}", issue.category, issue.message);
             match issue.severity {
                 ErrorSeverity::Error => errors.push(message),
@@ -163,19 +166,6 @@ pub fn validate_spec(state: Arc<ServerState>, args: Value) -> Result<Value, McpT
         "total_warnings": total_warnings,
         "results": results,
     }))
-}
-
-/// The typed markdown view the file-oriented validators take, as built by
-/// `leanspec validate`.
-fn spec_info(doc: &SpecDoc) -> leanspec_core::adapters::markdown::SpecInfo {
-    let file_path = doc
-        .raw
-        .as_ref()
-        .and_then(|r| r.get("file_path"))
-        .and_then(|p| p.as_str())
-        .map(PathBuf::from)
-        .unwrap_or_default();
-    doc_to_spec_info(doc, file_path, None)
 }
 
 fn is_archived(doc: &SpecDoc) -> bool {
