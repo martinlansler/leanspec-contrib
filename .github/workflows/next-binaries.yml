@@ -5,6 +5,10 @@ name: next binaries
 #   npx -y -p https://github.com/<repo>/releases/latest/download/leanspec-cli.tgz leanspec <cmd>
 # Each build is a fixed `next-<sha>` release. The tip of `next` is marked
 # "latest", which switches `releases/latest/download/...` in one step.
+# Builds are never deleted: other repos pin a `next-<sha>` URL, and deleting
+# that release would break them. With immutable releases enabled on the
+# repository, a published build's files can't be replaced either; the draft
+# step below keeps uploads working, since a draft stays editable.
 
 on:
   push:
@@ -120,11 +124,3 @@ jobs:
           # A published release keeps its assets: re-runs only (re)mark latest,
           # and only while this commit is still the tip of next.
           gh release edit "$tag" --draft=false --latest="$latest"
-
-      - name: Keep the 20 newest builds
-        run: |
-          set -euo pipefail
-          gh release list --limit 200 --json tagName,createdAt,isLatest \
-            --jq '[.[] | select(.tagName | test("^next-[0-9a-f]{7}$")) | select(.isLatest | not)] | sort_by(.createdAt) | reverse | .[19:][] | .tagName' \
-            > old-tags
-          while read -r tag; do gh release delete "$tag" --yes --cleanup-tag; done < old-tags
