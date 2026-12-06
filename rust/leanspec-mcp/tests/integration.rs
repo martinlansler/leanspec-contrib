@@ -718,3 +718,64 @@ fn validate_spec_warns_about_links_to_missing_or_ambiguous_specs() {
     assert_eq!(report["total_warnings"], 3, "{report}");
     assert_eq!(report["valid"], true, "{report}");
 }
+
+/// Appends about `tokens` tokens of filler to a spec written by `write_raw_spec`.
+fn grow_raw_spec(tmp: &TempDir, id: &str, tokens: usize) {
+    let path = tmp.path().join("specs").join(id).join("README.md");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(&"lorem ipsum dolor sit amet ".repeat(tokens / 5));
+    std::fs::write(&path, text).unwrap();
+}
+
+#[test]
+fn validate_spec_checks_size_with_the_cli_limits() {
+    let tmp = TempDir::new().unwrap();
+    write_raw_spec(&tmp, "018-foo", &[]);
+    write_raw_spec(&tmp, "019-medium", &[]);
+    grow_raw_spec(&tmp, "019-medium", 4_200);
+    write_raw_spec(&tmp, "020-big", &[]);
+    grow_raw_spec(&tmp, "020-big", 6_000);
+    let state = markdown_state(&tmp);
+
+    // Above 5,000 tokens: an error, so the spec is invalid.
+    let resp = call_tool(Arc::clone(&state), "validate_spec", json!({ "id": "020" }));
+    let report = structured(&resp);
+    assert_eq!(report["valid"], false, "{report}");
+    let errors = report["results"][0]["errors"].as_array().unwrap();
+    assert_eq!(errors.len(), 1, "{report}");
+    let error = errors[0].as_str().unwrap();
+    assert!(
+        error.starts_with("[length] Spec has ") && error.contains("exceeds maximum of 5000"),
+        "{report}"
+    );
+
+    // Above 3,500: a warning, and the spec stays valid.
+    let resp = call_tool(Arc::clone(&state), "validate_spec", json!({ "id": "019" }));
+    let report = structured(&resp);
+    assert_eq!(report["valid"], true, "{report}");
+    assert_eq!(report["results"][0]["errors"], json!([]), "{report}");
+    let warnings = report["results"][0]["warnings"].as_array().unwrap();
+    assert_eq!(warnings.len(), 1, "{report}");
+    assert!(
+        warnings[0]
+            .as_str()
+            .unwrap()
+            .starts_with("[length] Spec has "),
+        "{report}"
+    );
+
+    // The whole project: only the two large specs are flagged.
+    let resp = call_tool(Arc::clone(&state), "validate_spec", json!({}));
+    let report = structured(&resp);
+    assert_eq!(report["valid"], false, "{report}");
+    assert_eq!(report["total_errors"], 1, "{report}");
+    assert_eq!(report["total_warnings"], 1, "{report}");
+    let small = report["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "018-foo")
+        .unwrap();
+    assert_eq!(small["errors"], json!([]), "{report}");
+    assert_eq!(small["warnings"], json!([]), "{report}");
+}

@@ -7,11 +7,15 @@
 //! point callers at `get_spec` + `get_schema`.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use leanspec_core::adapters::markdown::{field, link_target_matches, resolve_link_target};
+use leanspec_core::adapters::markdown::{
+    doc_to_spec_info, field, link_target_matches, resolve_link_target,
+};
 use leanspec_core::adapters::ListFilter;
 use leanspec_core::model::{semantic, FieldValue, SpecDoc};
+use leanspec_core::{ErrorSeverity, TokenCountValidator};
 use serde_json::{json, Value};
 
 use crate::error::McpToolError;
@@ -26,9 +30,11 @@ pub fn definitions() -> Vec<ToolDefinition> {
         ToolDefinition {
             name: "validate_spec".into(),
             description: "Validate a markdown spec against its schema — required fields, \
-                          enum values, frontmatter shape (errors). A parent or depends_on \
-                          link that matches no spec, or a number several specs share, is a \
-                          warning. Markdown-only."
+                          enum values, frontmatter shape (errors) — and its token count, with \
+                          the same limits as `leanspec validate` (a warning when large, an \
+                          error when too large; the message names the limit). A parent or \
+                          depends_on link that matches no spec, or a number several specs \
+                          share, is a warning. Markdown-only."
                 .into(),
             input_schema: json!({
                 "type": "object",
@@ -107,6 +113,7 @@ pub fn validate_spec(state: Arc<ServerState>, args: Value) -> Result<Value, McpT
         None => all.iter().filter(|d| !is_archived(d)).cloned().collect(),
     };
 
+    let token_validator = TokenCountValidator::new();
     let mut results: Vec<Value> = Vec::with_capacity(docs.len());
     let mut total_errors = 0usize;
     let mut total_warnings = 0usize;
@@ -127,7 +134,19 @@ pub fn validate_spec(state: Arc<ServerState>, args: Value) -> Result<Value, McpT
         }
 
         // Warnings, as in `leanspec validate`: they don't make a spec invalid.
-        let warnings = unresolved_links(doc, &all);
+        let mut warnings = unresolved_links(doc, &all);
+
+        // Size, with the same validator and limits as `leanspec validate`.
+        // The validator reads only the body, so no file path is needed.
+        let info = doc_to_spec_info(doc, PathBuf::new(), None);
+        for issue in token_validator.validate(&info).errors {
+            let message = format!("[{}] {}", issue.category, issue.message);
+            match issue.severity {
+                ErrorSeverity::Error => errors.push(message),
+                ErrorSeverity::Warning => warnings.push(message),
+                ErrorSeverity::Info => {}
+            }
+        }
 
         total_errors += errors.len();
         total_warnings += warnings.len();
