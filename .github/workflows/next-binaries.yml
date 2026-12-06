@@ -5,6 +5,12 @@ name: next binaries
 #   npx -y -p https://github.com/<repo>/releases/latest/download/leanspec-cli.tgz leanspec <cmd>
 # Each build is a fixed `next-<sha>` release. The tip of `next` is marked
 # "latest", which switches `releases/latest/download/...` in one step.
+# Builds are never deleted: other repos pin a `next-<sha>` URL, and deleting
+# that release would break them. With immutable releases enabled on the
+# repository, a build published after that can't have its files replaced,
+# and its tag can never be reused, even if the release is deleted. Builds
+# published before the setting stay editable. The draft-first publish below
+# keeps working, because a draft stays editable until it is published.
 
 on:
   push:
@@ -106,7 +112,18 @@ jobs:
           tip=$(gh api "repos/$GH_REPO/commits/next" --jq .sha)
           latest=$([ "$tip" = "$GITHUB_SHA" ] && echo true || echo false)
 
-          state=$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null || echo missing)
+          state=missing
+          if existing=$(gh release view "$tag" --json isDraft,targetCommitish \
+              --jq '[.isDraft, .targetCommitish] | @tsv' 2>/dev/null); then
+            read -r state target <<<"$existing"
+            # Tags use a 7-character prefix. A release under this tag from
+            # another commit must not be reused or marked latest: with
+            # immutable releases that could never be undone.
+            if [ "$target" != "$GITHUB_SHA" ]; then
+              echo "::error::$tag already exists for $target, not $GITHUB_SHA"
+              exit 1
+            fi
+          fi
           if [ "$state" = missing ]; then
             notes="Built from next at ${GITHUB_SHA}. Linux x64 only.
 
@@ -120,11 +137,3 @@ jobs:
           # A published release keeps its assets: re-runs only (re)mark latest,
           # and only while this commit is still the tip of next.
           gh release edit "$tag" --draft=false --latest="$latest"
-
-      - name: Keep the 20 newest builds
-        run: |
-          set -euo pipefail
-          gh release list --limit 200 --json tagName,createdAt,isLatest \
-            --jq '[.[] | select(.tagName | test("^next-[0-9a-f]{7}$")) | select(.isLatest | not)] | sort_by(.createdAt) | reverse | .[19:][] | .tagName' \
-            > old-tags
-          while read -r tag; do gh release delete "$tag" --yes --cleanup-tag; done < old-tags
